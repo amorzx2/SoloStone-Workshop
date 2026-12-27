@@ -1,0 +1,358 @@
+FILE plugin/ClientBridge.cs 279216f3b67a6c5e7566fcbb773f2ddd8cc6165ba5079aef876a623e40d4fe09 ed76748405dca07d28c532af4f9906346fa5311d35d04891698ac5623bf6c266
+@@ 39 0 6
++    private static bool OwnsChapterMatch =>
++#if WORKSHOP_NATIVE_BATTLE
++        NativeBattle.OwnsMatch(match);
++#else
++        false;
++#endif
+@@ 66 1 1
++        : NativeRunModes.OwnsMatch || OwnsChapterMatch || match?.HotSeat == true ? matchId ?? "" : "";
+@@ 115 0 3
++#if WORKSHOP_NATIVE_BATTLE
++        NativeBattle.Install(harmony, logger);
++#endif
+@@ 549 0 3
++#if WORKSHOP_NATIVE_BATTLE
++        NativeBattle.Update(match, leftGameplay, gameplayDisconnected);
++#endif
+@@ 585 1 1
++        if (!OwnsChapterMatch) LocalLadder.Observe(match, message => log.LogError(message));
+@@ 873 0 3
++#if WORKSHOP_NATIVE_BATTLE
++        if (NativeBattle.RecoverStart(failed, error)) return true;
++#endif
+@@ 1291 1 2
++    private static bool SkipLocalRewards(EndGameScreen __instance) =>
++        !NativeResultsUI.OwnsScreen(__instance) && !NativeRunModes.OwnsMatch && !OwnsChapterMatch;
+@@ 1359 1 1
++        if (!OwnsChapterMatch) LocalLadder.MarkConcede();
+@@ 1395 1 1
++            var profile = OwnsChapterMatch ? null : LocalLadder.Profile;
+@@ 1585 2 5
++            if (!OwnsChapterMatch)
++            {
++                LocalLadder.EngineStarted(message => log.LogError(message), match.FirstPlayer);
++                LocalLadder.NativeStarted();
++            }
+END
+FILE plugin/ClientChecks.cs 7b6d59428a1b60697b64c1a5f48da5320a6956d5eeb1a71057cbf871d6fe9801 ef64e5a485b303b7b72f77a7846844a497a2dfd33392c55f65273234fe9b989c
+@@ 131 0 4
++#if WORKSHOP_NATIVE_BATTLE
++        // Classic must register its collectible definitions before Cards initializes.
++        NativeChapters.LoadCards();
++#endif
+END
+FILE plugin/FairBotState.cs fe7420782f1fc469d3b0c6d732e764b6f84d301b68d79527fbab7a03632ec5dd f6c3a26545ea62ad536cb3dd0e3b65ae3e7b4ae7d806d6a9f69844e036e1e5cc
+@@ 823 0 4
++        {
++            // Repeat Discover rolls the next set in Choice.TryPrepare, only after the current
++            // answer. Keep it deferred and still mask any later, already materialized offers.
++            if (next.Choices == null) continue;
+@@ 825 0 1
++        }
+@@ 1187 0 1
++                if (choice.Choices == null) continue; // Repeated Discover has no entities to remap yet.
+END
+FILE plugin/LocalCrafting.cs 61dfac07a4ccaba65e9cc677aadc9aa11d553c286e9795652b117b2d4a8f59f3 998adff60b24146d7648c459a328eb514232720e5bc81e92afd659ef90bd3673
+@@ 280 1 1
++        var entries = deck.CardEntries.Concat(deck.Sideboards.SelectMany(board => board.CollectionEntries())).ToList();
+@@ 313 1 1
++        var entries = deck.CardEntries.Concat(deck.Sideboards.SelectMany(board => board.CollectionEntries())).ToList();
+END
+FILE plugin/LocalDecks.cs a21f2a8c443ba20225f6817f5c6333653c4228b797ea40da6c51b4edfe967d74 f5c0097964bc49bfb4c7beb9ea86e628d3ddfa6015d049fff48f735f1e262613
+@@ 27 0 1
++    internal IEnumerable<LocalDeckCard> CollectionEntries() => CardEntries.Where(card => !LocalDecks.IsVirtualSideboardCard(Source, card.Id));
+@@ 41 1 11
++#if ENGINE_SOURCE
++        if (next.TryGetValue(SabberStoneCore.Actions.DeckbuildingRules.BandManager, out var band))
++        {
++            var heroClass = LocalDecks.HeroClass(Hero);
++            if (band.Select(Cards.FromId).Any(card => !LocalDecks.IsAllowedInDeck(card, heroClass)))
++                throw new InvalidOperationException("E.T.C.'s band contains a card outside the deck class.");
++            LocalDecks.ValidateRunes(cards.Concat(band).Select(Cards.FromId), heroClass);
++        }
++#endif
++        if (Id == "custom" && !allowInactive && !IsWild && rows.SelectMany(row => row.CollectionEntries())
++            .Any(card => !LocalCardCatalog.InActiveMeta(Cards.FromId(card.Id))))
+@@ 211 0 7
++    internal static IEnumerable<EngineCard> WorkshopSideboardOwners =>
++#if ENGINE_SOURCE
++        new[] { SabberStoneCore.Actions.DeckbuildingRules.BandManager, SabberStoneCore.Actions.ZilliaxRules.Owner }.Select(Cards.FromId);
++#else
++        Array.Empty<EngineCard>();
++#endif
++
+@@ 213 1 2
++        SabberStoneCore.Loader.WildCatalog.AdmittedIds.Select(Cards.FromId).Concat(WorkshopSideboardOwners)
++            .Where(c => c != null).Distinct().ToArray()
+@@ 240 1 1
++        var allIds = ids.Concat(rows.SelectMany(b => b?.CollectionEntries().Select(card => card.Id) ?? Array.Empty<string>())).ToArray();
+@@ 1476 1 1
++    // A card the client treats as a sideboard owner that SoloStone does not model:
+@@ 1534 1 1
++            && (IsVirtualSideboardCard(owner, cardId) || LocalCardCatalog.InActiveMeta(card));
+@@ 1539 0 8
++
++    internal static bool IsVirtualSideboardCard(string owner, string id) =>
++#if ENGINE_SOURCE
++        owner == SabberStoneCore.Actions.ZilliaxRules.Owner && id != null && Cards.TryFromId(id, out var card)
++            && SabberStoneCore.Actions.ZilliaxRules.IsSelection(card);
++#else
++        false;
++#endif
+END
+FILE plugin/LocalNativeText.cs 785e9e53f8c536ac1c7abd606111bfee15a52eddabe46eb5188107ff2c98dfc1 538374ec9272200b9e2a13faf8447b220e3c54e9346d80187f084df3ac10409e
+@@ 122 1 6
++            string rawText = RawFor(cardId, locale, out var status);
++#if WORKSHOP_NATIVE_BATTLE
++            // Extra adventure cards can have client-localized text but no entry
++            // in the frozen pack. Leave their native text builder in charge.
++            if (locale == "zhCN" && status == LocalizedCardText.Status.NoEntry) return false;
++#endif
+END
+FILE plugin/LocalProfile.cs 68c64689e6599059d8f08151714486f75947d0f6dd83d235337ba809d7e6548a bcc585834423bf3b54a048a1e13bd14c031f611eab31c5683cff48b039bf165d
+@@ 975 0 1
++                bool addedPackCounter = fromVersion == 29 && BackfillBlackEmpireCounter(loaded);
+@@ 992 1 1
++                if ((addedPackCounter || granted || classicLegendBackRestored || paceChanged || repaired.Count > 0) && !snapshot) { Commit(loaded); LogDeckRepairs(repaired); LogDeckRepairs(reprintGrants); }
+@@ 1815 1 1
++            ValidateDeckOwnership(deck.CardEntries.Concat(deck.Sideboards.SelectMany(board => board.CollectionEntries())), false);
+@@ 1827 1 1
++            .SelectMany(board => board?.CollectionEntries().Select(card => card.Id) ?? Array.Empty<string>())));
+@@ 1854 1 1
++            ValidateDeckOwnership(deck.CardEntries.Concat(deck.Sideboards.SelectMany(board => board.CollectionEntries())), true);
+@@ 1946 1 1
++        ValidateDeckOwnership(entries.Concat(boards.SelectMany(board => board.CollectionEntries())), false);
+@@ 2157 0 24
++    // The local pack expansion added BE without a schema change. Accept only the
++    // previous complete ledger with every opened pack still accounted for. Never
++    // reset a counter, grant a pack, or infer missing progress from the inventory.
++    private static bool BackfillBlackEmpireCounter(LocalProfileData profile)
++    {
++        const string added = "BE";
++        var rows = profile.PackCounters;
++        if (!FairPackRules.PackTypes.Contains(added) || rows == null ||
++            rows.Any(r => r == null || r.Counters == null || r.PackType == added) ||
++            profile.UnopenedPacks == null || profile.UnopenedPacks.Any(r => r == null || r.PackType == added) ||
++            profile.LastPack?.PackType == added || profile.PackBatch?.Any(p => p?.PackType == added) == true ||
++            rows.Sum(r => (long)r.Counters.PacksOpened) != profile.PackSequence)
++            return false;
++        var oldTypes = new HashSet<string>(FairPackRules.PackTypes.Where(t =>
++            t != added && t != FairPackRules.Classic && !FairPackRules.IsWildPackType(t)), StringComparer.Ordinal);
++        oldTypes.Add(FairPackRules.Legacy);
++        foreach (var row in rows)
++            if (row.PackType != FairPackRules.Classic && !FairPackRules.IsWildPackType(row.PackType)
++                && !oldTypes.Remove(row.PackType)) return false;
++        if (oldTypes.Count != 0) return false;
++        rows.Add(new LocalPackProgress { PackType = added });
++        return true;
++    }
++
+@@ 2310 1 1
++            && deck.Sideboards.SelectMany(row => row.CollectionEntries()).All(card => LocalCardCatalog.InActiveMeta(SabberStoneCore.Model.Cards.FromId(card.Id))))
+@@ 2748 1 3
++                    && ValidName(card.CardId, 64) && Ids(card.EnchantmentIds)
++                    && card.TreasureHistory != null && card.TreasureHistory.All(entry =>
++                        entry != null && ValidName(entry.CardId, 64) && entry.ChooseOne >= 0))
+END
+FILE plugin/LocalProfileCheats.cs e062f550c177d8f50359a3a279f9fcb00535992269e161bb839bff0e445bc417 60c0aaae1e4ba97b95773d7d66ac3a53f79d4383e7e92a0f0870be65351b82df
+@@ 21 0 1
++        .Concat(LocalDecks.WorkshopSideboardOwners)
+END
+FILE plugin/NativeDeckCodeImport.cs 35de4889bad97568e9d8d6430f7702797e25ecfcfcd3c6a9db6c794d19f50e14 b9c3b2000b77fc001c04a6c5140179b1f74c386403755fe65a5e7974b805e2e7
+@@ 154 2 12
++                    if (id != null && LocalDecks.SideboardEligible(owner.Key, id) && (!wild || WildUsable(id) || LocalDecks.IsVirtualSideboardCard(owner.Key, id))
++                        && board.Count < LocalDecks.SideboardSlotCount(owner.Key))
++                    {
++#if ENGINE_SOURCE
++                        if (owner.Key == SabberStoneCore.Actions.DeckbuildingRules.BandManager
++                            && (!LocalDecks.IsAllowedInDeck(Cards.FromId(id), heroClass) || !RunesFit(ids.Concat(board).ToList(), id, heroClass)))
++                            continue;
++                        if ((owner.Key == SabberStoneCore.Actions.DeckbuildingRules.BandManager || owner.Key == SabberStoneCore.Actions.ZilliaxRules.Owner)
++                            && !FitsSideboard(ids, owner.Key, board.Append(id).ToList())) continue;
++#endif
++                        board.Add(id);
++                    }
+END
+FILE plugin/NativeDeckEditorSave.cs 80ba35f93ebd532c37d5602f520829499d3f5098dca4c103f8c08d9dd4fe0166 e3d8615926b2756df414146e7768ef12e6a6085ca8433ea01ca204346a2149b4
+@@ 127 0 1
++        var boards = ReadSideboards(working);
+@@ 128 1 1
++        if (!NativeDeckRunes.Compatible(hero, RuneCards(ids, boards), working.GetRuneOrder()))
+@@ 133 1 0
+@@ 181 1 1
++        working.SetRuneOrder(NativeDeckRunes.Order(saved.Hero, RuneCards(saved.Cards, saved.Sideboards)));
+@@ 194 1 2
++        RuneType[] runes = NativeDeckRunes.Order(deck.Hero, RuneCards(deck.CardIds, deck.Sideboards
++            .Select(row => new LocalSideboard { Source = row.Key, Cards = row.Value.ToList() })));
+@@ 259 1 1
++        RuneType[] runes = NativeDeckRunes.Order(saved.Hero, RuneCards(saved.Cards, saved.Sideboards));
+@@ 452 1 1
++                && NativeDeckRunes.Compatible("HERO_11", RuneCards(first.GetCardsWithCardID(), ReadSideboards(first)), first.GetRuneOrder()))
+@@ 463 0 8
++
++    private static IEnumerable<string> RuneCards(IEnumerable<string> main, IEnumerable<LocalSideboard> boards) =>
++#if ENGINE_SOURCE
++        main.Concat(boards.Where(board => board.Source == SabberStoneCore.Actions.DeckbuildingRules.BandManager)
++            .SelectMany(board => board.Cards));
++#else
++        main;
++#endif
+@@ 477 0 2
++            foreach (var slot in sideboard.GetSlots().Where(slot => LocalDecks.IsVirtualSideboardCard(row.Source, slot.CardID)))
++                slot.Owned = true;
+END
+FILE plugin/NativeMatch.cs 7b43a55110b3112bcd581cfb16a3f7dafba52d2d01a41a9213737d5d9ecc91fc ff554e8a23e4f4bfb023a9ce56205d9d35a1f3fed5629f1fa84c925ce59cfbcd
+@@ 31 1 1
++public sealed partial class NativeMatch
+@@ 919 0 3
++#if WORKSHOP_NATIVE_BATTLE
++        ConfigureWorkshopOpponent();
++#endif
+@@ 1170 1 6
++            {
++                string ownerId = card.Card.Id;
++#if ENGINE_SOURCE
++                if (SabberStoneCore.Actions.ZilliaxRules.IsArtwork(card.Card)) ownerId = SabberStoneCore.Actions.ZilliaxRules.Owner;
++#endif
++                if (byCard.TryGetValue(ownerId, out var copies) && copies.Count > 0
+@@ 1173 0 1
++            }
+@@ 1223 0 3
++#if WORKSHOP_NATIVE_BATTLE
++            : workshopMulligan != null ? WorkshopKeeps(Game.Player2.Choice.Choices)
++#endif
+@@ 2817 0 3
++#if WORKSHOP_NATIVE_BATTLE
++                        : workshopMulligan != null ? WorkshopKeeps(choice.Choices)
++#endif
+@@ 8472 1 1
++                : !hidden && name == "ICC_828t" && SabberStoneCore.Actions.GeneratedDefinitionRules.ModularStats(entity.Tags) is { } beast
+@@ 8477 0 10
++                // The artwork definition also has no printed module stats. Keep its base stats and text
++                // stable separately from temporary Attack, Health or cost buffs sent on the live entity.
++                : !hidden && SabberStoneCore.Actions.ZilliaxRules.IsArtwork(raceDefinition)
++                    && SabberStoneCore.Actions.GeneratedDefinitionRules.ModularStats(entity.Tags) is { } machine
++                ? new List<NativeTag> {
++                    new NativeTag { Name = (int)GameTag.COST, Value = machine.Cost },
++                    new NativeTag { Name = (int)GameTag.ATK, Value = machine.Attack },
++                    new NativeTag { Name = (int)GameTag.HEALTH, Value = machine.Health },
++                    new NativeTag { Name = (int)SabberStoneCore.Actions.GeneratedDefinitionRules.TextBuilder,
++                        Value = SabberStoneCore.Actions.ZilliaxRules.TextBuilderValue } }
+@@ 8740 1 1
++                if (next.Choices?.Contains(id) == true) return true;
+END
+FILE plugin/NativeProfileSelector.cs ef72ce5efe0761eecb0cb74dacc78798bf90498e00b875dabe40132fae93c88c dbd49b64fe90cbb6dbe3e011e3c3ed86ae0cd54c44a16c1558fcba14432b1be7
+@@ 24 1 3
++#if WORKSHOP_PREVIEW_TEST
++    internal static bool OwnsPicker => popup != null && popup.IsShown();
++#elif !SOLOSTONE_RELEASE
+END
+FILE plugin/NativeUIProbe.cs 2253a6bb966df764a1b656c3b292c236f4de459052bc93bec8120cb43b9a03f7 1a88aa0a16a1b9fdacfcb19e4ae0df01cb31a8b04d24ca6ee2a5d434a6fc5d1c
+@@ 265 0 3
++#if WORKSHOP_NATIVE_BATTLE
++        NativeChapters.Install(harmony, log);
++#else
+@@ 266 0 1
++#endif
+@@ 492 0 3
++#if WORKSHOP_NATIVE_BATTLE
++            && !NativeBattle.OwnsMatch(ClientBridge.CurrentMatch)
++#endif
+@@ 2283 0 3
++#if WORKSHOP_NATIVE_BATTLE
++            || NativeChooser.IsAdventureDataKey(k)
++#endif
+@@ 2296 1 5
++            && (NativeUIProjection.AllowedPreferenceSave(r.Key.ToString(), r.Subkey.ToString(), r.Long_Values)
++#if WORKSHOP_NATIVE_BATTLE
++                || NativeChooser.IsAdventureDataKey(r.Key)
++#endif
++                || NativeRunModes.OwnsKey(r.Key)));
+END
+FILE plugin/Npc/ReplyModel.cs 751dd98636f4f57ffa14d4932e1f9575f5c6612fe24f5378eea1611aff16d76e 7e90ba06212effdf9afb97911a2e135f8aa503e9635bd0642dde47c76f730bed
+@@ 137 5 9
++            var unknown = f.Opponent.Hand.Count(c => c.Unknown);
++            var prior = brain != null && brain.ReplyPrior != ReplyPrior.Class
++                ? DeckInference.Table(ended.ReplyClass, played, brain)
++                : CardFrequencies.ForOrEmpty(ended.ReplyClass);
++            // Some adventure heroes are neutral. With no public prior, keep the
++            // end-turn evaluation instead of guessing a class or disabling the pilot.
++            // A fully known hand can still be evaluated without drawing any cards.
++            if (unknown > 0 && prior.Count == 0) { Finish(); return; }
++            Samples = CardFrequencies.Sample(prior, unknown, samples, f.Opponent.Mana, seed, played);
+END
+FILE plugin/Npc/World/RunBossPilot.cs 2f3647992684e13ec5166e347e63be2c0ebcd4aef6341de633a0760e6f6704cf fbe315e016eee854ddf3be066411f1ae4b3336ccc337a4f10522723c5a6c5a22
+@@ 45 0 5
++#if WORKSHOP_NATIVE_BATTLE
++        // Difficulty is applied once after all mode-specific setup, including any deck overrides.
++        profile = new NpcProfile(id, 1, deck.Name, deck.Id, null, 0, Mission, WorkshopDifficulty.Resolve(catalog).Budget, plan.Id);
++        return new GoldenPilot(profile, plan);
++#else
+@@ 55 0 1
++#endif
+END
+FILE plugin/OfflineProbe.cs 69f5bbae2fcd5a380adcf1ddb6adbad9de52fd6d358c5478130fac2a45de4573 055edd3a40ae9508098451bf92ffb250c607ce9412f496fefbe77fdd61285377
+@@ 491 0 3
++#if WORKSHOP_PREVIEW_TEST
++        ChapterPreview.Tick();
++#endif
+END
+FILE plugin/RecipeLibrary.cs e7d32fa4ec8d50a59eae58f4a5ad5257a0f52aedbac5bf349a4630d7dcc14441 7c8aabad052410b6fb42a7a3b0b903bfe758d5fbb33ebfa44e2c5e0eba04a4cd
+@@ 357 0 3
++#if WORKSHOP_NATIVE_BATTLE
++        if (LocalDecks.HiddenClassicCard(id)) return LocalDecks.ClassicLedger.Value[id];
++#endif
+END
+FILE plugin/Runs/RunClassCards.cs 2edd22c60414f65160435a4bd9be115c994f887948bd790a4aec99f9254291f9 6b52f0042f47fd97e8b54047c3d5c51d9225e202ee9085f0dc96723c44d14014
+@@ 20 0 3
++            // Adventure slots store one card, with no pre-game sideboard selection.
++            // Keep constructed deck validation intact and filter before random draws and reward offers.
++            .Where(c => !SabberStoneCore.Actions.DeckbuildingRules.HasSideboard(c.Id))
+END
+FILE plugin/Runs/RunEncounterSpec.cs 3f3ab488dd11c79137ae365f040df7a9961f7b9db470ae1d0dfb320b3631fb60 47ddb005ddaafe75e701ffd2bfbacc6f762021c5d9b5c1eaea4b895700e7ab36
+@@ 72 0 5
++                        if (deckSlots != null)
++                            foreach (var slot in deckSlots.Where(s => s.TreasureHistory.Count > 0))
++                                foreach (var entry in slot.TreasureHistory)
++                                    SabberStoneCore.Actions.RunTreasureRules.Restore(game.Player1, slot.SlotId,
++                                        slot.CardId, entry.CardId, entry.ChooseOne);
+@@ 100 0 7
++#if ENGINE_SOURCE
++    public static IEnumerable<RunDeckEdit> TreasureEdits(SabberStoneCore.Model.Entities.Controller owner) =>
++        SabberStoneCore.Actions.RunTreasureRules.Earned(owner).Select(row => new RunDeckEdit {
++            Kind = RunDeckEditKind.TreasureHistory, SlotId = row.Slot, CardId = row.Card.Id, Amount = row.ChooseOne
++        });
++#endif
++
+END
+FILE plugin/Runs/RunEngine.cs d9fd5812028004fef962c561f6de273bfd15b6709a61376c6d9d5233631f8c6c 3f567e22c358df801938ee5467a632db69925364c144fa601f6ba4a6023aa84b
+@@ 212 0 4
++            case RunDeckEditKind.TreasureHistory when slot != null && !slot.IsPassive
++                && (slot.CardId == "DALA_718" || slot.CardId == "DALA_719") && edit.Amount >= 0 && !string.IsNullOrEmpty(edit.CardId):
++                slot.TreasureHistory.Add(new RunTreasureEntry { CardId = edit.CardId, ChooseOne = edit.Amount });
++                break;
+@@ 369 0 1
++        foreach (var slot in state.DeckSlots) slot.TreasureHistory.Clear();
+END
+FILE plugin/Runs/RunProgress.cs ae8681e6be30d8edafcbbca20b3f3189e42f2b4fc3023a305eea072af2d3c00f 84c820829d5e027ac564df34a28b2344c879bdcf0e5d039af0d4c7ba756efe22
+@@ 35 0 7
++public sealed class RunTreasureEntry
++{
++    public string CardId;
++    public int ChooseOne;
++    internal RunTreasureEntry Copy() => (RunTreasureEntry)MemberwiseClone();
++}
++
+@@ 41 0 2
++    public List<RunTreasureEntry> TreasureHistory = new List<RunTreasureEntry>();
++    public bool ShouldSerializeTreasureHistory() => TreasureHistory.Count != 0;
+@@ 43 1 2
++        SlotId = SlotId, CardId = CardId, IsPassive = IsPassive, EnchantmentIds = EnchantmentIds.ToList(),
++        TreasureHistory = TreasureHistory.Select(entry => entry.Copy()).ToList()
+END
+FILE plugin/Runs/RunState.cs 3ad49e0dfd3061f0cdf34f5a4f0c119182c35c6da49d1da4a3283fdddabac75e eab6dd95eac863dad17b78072db1953b764970156982cbcf88b443ae3bbe6d7c
+@@ 10 1 1
++public enum RunDeckEditKind { Add, Remove, Enchant, StartingHealth, HeroPower, NextBossMana, NextBossDraws, BossDamage, TreasureHistory }
+END

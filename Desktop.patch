@@ -1,0 +1,2013 @@
+diff --git a/src/workshop/launcher/WorkshopHome.cs b/src/workshop/launcher/WorkshopHome.cs
+new file mode 100644
+--- /dev/null
++++ b/src/workshop/launcher/WorkshopHome.cs
+@@ -0,0 +1,174 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++using System;
++using System.Diagnostics;
++using System.Drawing;
++using System.Drawing.Drawing2D;
++using System.IO;
++using System.Reflection;
++using System.Threading;
++using System.Threading.Tasks;
++using System.Windows.Forms;
++[assembly: AssemblyTitle("单机炉石 · 工坊版")]
++[assembly: AssemblyProduct("单机炉石 · 对局工坊")]
++[assembly: AssemblyCompany("维泽煎熬")]
++[assembly: AssemblyVersion("1.1.0.0")]
++[assembly: AssemblyFileVersion("1.1.0.0")]
++
++internal sealed class WorkshopHome : Form
++{
++    const string Caption="单机炉石 · 工坊版 1.1";
++    static readonly Color Ink=Color.FromArgb(15,27,38),Panel=Color.FromArgb(28,47,62),
++        TextColor=Color.FromArgb(240,245,245),Soft=Color.FromArgb(178,203,209),
++        Gold=Color.FromArgb(253,204,127),Teal=Color.FromArgb(113,219,201);
++    readonly string root,tools;
++    readonly Button start,modifier;
++    readonly Label status;
++    bool playing;
++    string activity;
++    string App { get {return Path.Combine(root,"app","SoloStone.exe");} }
++    bool Installed {get{return File.Exists(App) && File.Exists(Path.Combine(root,"install.json"));}}
++    ProcessStartInfo GameCommand()
++    {
++        // The normal launcher retains all its own checks, offline isolation and save picker.
++        return new ProcessStartInfo(App,"launch --quiet") {WorkingDirectory=Path.GetDirectoryName(App),
++            UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true,RedirectStandardOutput=true};
++    }
++    static Font Face(float size,bool bold)
++    {
++        return new Font("Microsoft YaHei UI",size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel);
++    }
++    Label Line(string text,int x,int y,int w,int h,int size,Color color,bool bold)
++    {
++        var label=new Label{Text=text,Left=x,Top=y,Width=w,Height=h,BackColor=Color.Transparent,
++            Font=Face(size,bold),ForeColor=color,TextAlign=ContentAlignment.MiddleLeft,UseMnemonic=false};
++        Controls.Add(label);
++        return label;
++    }
++    Button Make(string title,int x,int y,int w,int h,Color bg,Color fg,int size)
++    {
++        var button=new Button{Text=title,Left=x,Top=y,Width=w,Height=h,BackColor=bg,ForeColor=fg,
++            Cursor=Cursors.Hand,FlatStyle=FlatStyle.Flat,Font=Face(size,true),UseVisualStyleBackColor=false};
++        button.FlatAppearance.BorderSize=0;
++        button.FlatAppearance.MouseOverBackColor=ControlPaint.Light(bg,.15f);
++        button.FlatAppearance.MouseDownBackColor=ControlPaint.Dark(bg,.10f);
++        Controls.Add(button);
++        return button;
++    }
++    WorkshopHome(string home,string tool)
++    {
++        root=home;tools=tool;
++        Text=Caption;DoubleBuffered=true;BackColor=Ink;
++        Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
++        AutoScaleMode=AutoScaleMode.None;ClientSize=new Size(780,437);
++        FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
++        Line("对 局 工 坊   /   离 线 版    ·    维泽煎熬",39,28,380,32,16,Teal,true);
++        Line("单机炉石",34,80,405,86,60,TextColor,true);
++        Line("工坊版   1.1",40,172,360,41,24,Gold,true);
++        Line("普通对战    /    竞技场    /    冒险    /    同屏合作",40,222,510,37,17,Soft,false);
++        start=Make("开始游戏",42,291,312,68,Gold,Ink,23);
++        modifier=Make("修改器",369,291,180,68,Panel,TextColor,18);
++        var about=Make("版本与署名",564,291,175,68,Panel,TextColor,17);
++        status=Line("",40,372,699,40,15,Soft,false);
++        start.Click+=delegate {Play(GameCommand(),"游戏");};
++        modifier.Click+=delegate {
++            try {
++                using(var child=Process.Start(new ProcessStartInfo(tools){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(tools)})){}
++            } catch(Exception e){Notice(e.Message);}
++        };
++        about.Click+=delegate {
++            Notice("单机炉石 · 工坊版 1.1\r\n\r\n本地维护版沿用 SoloStone 0.8.1 的离线运行和存档功能。工坊版与基础项目独立编号。在「我的收藏」编辑套牌，在「其他模式 → 单人冒险」选关。固定冒险按当前存档记录进度，部分牌组与规则采用本地改编，不发放线上奖励。\r\n\r\n工坊版维护与冒险适配  ·  维泽煎熬\r\n基础项目  ·  KeyStarr 和 SoloStone 贡献者\r\n对局引擎  ·  SabberStone 团队、darkfriend77、rnilva 等\r\n简中补丁  ·  MyMasterYi\r\n\r\n原作者声明和许可见本目录 CREDITS.md 及对应项目文件。");
++        };
++        RefreshState();
++    }
++    void RefreshState()
++    {
++        start.Enabled=Installed && !playing;
++        modifier.Enabled=File.Exists(tools);
++        status.Text=playing?activity+"正在启动或运行中，请等待窗口打开。":
++            !Installed?"未找到本机 SoloStone 安装记录或启动程序。":
++            "开始游戏前请退出战网和官方炉石传说。";
++    }
++    void Notice(string message){MessageBox.Show(this,message,Caption,MessageBoxButtons.OK,MessageBoxIcon.Information);}
++    async void Play(ProcessStartInfo command,string name)
++    {
++        if(playing || !Installed)return;
++        playing=true;activity=name;RefreshState();
++        try{
++            using(var child=new Process{StartInfo=command}){
++                child.Start();
++                Task<string> errors=child.StandardError.ReadToEndAsync();
++                Task<string> output=child.StandardOutput.ReadToEndAsync();
++                await Task.Run((Action)child.WaitForExit);
++                string problem=await errors;
++                string steps=await output;
++                if(child.ExitCode!=0 && !IsDisposed){
++                    string detail=String.IsNullOrWhiteSpace(problem)?steps:problem;
++                    Notice(name+"没有正常启动或退出。\r\n\r\n"+
++                        (String.IsNullOrWhiteSpace(detail)?"返回码 "+child.ExitCode:detail.Substring(0,Math.Min(1000,detail.Length))));
++                }
++            }
++        }catch(Exception e){if(!IsDisposed)Notice(e.Message);}
++        finally{playing=false;if(!IsDisposed)RefreshState();}
++    }
++    protected override void OnPaint(PaintEventArgs e)
++    {
++        base.OnPaint(e);
++        var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
++        // Original card backs drawn at runtime. No client artwork or account data is loaded.
++        for(int i=-1;i<=1;i++){
++            var state=g.Save();
++            g.TranslateTransform(611+i*44,155+Math.Abs(i)*8);
++            g.RotateTransform(i*17);
++            Color tint=i==1?Gold:i==0?Teal:Soft;
++            using(var fill=new SolidBrush(i==1?Color.FromArgb(40,67,78):Panel))
++            using(var edge=new Pen(tint,2))
++            using(var inner=new Pen(Color.FromArgb(125,tint),1))
++            using(var gem=new SolidBrush(tint)){
++                g.FillRectangle(fill,-55,-83,110,166);
++                g.DrawRectangle(edge,-55,-83,110,166);
++                g.DrawRectangle(inner,-47,-75,94,150);
++                g.DrawPolygon(edge,new[]{new Point(0,-54),new Point(35,0),new Point(0,54),new Point(-35,0)});
++                g.DrawEllipse(inner,-31,-31,62,62);
++                g.FillPolygon(gem,new[]{new Point(0,-26),new Point(7,-7),new Point(20,0),new Point(7,7),
++                    new Point(0,26),new Point(-7,7),new Point(-20,0),new Point(-7,-7)});
++                g.FillEllipse(gem,-3,-68,6,6);g.FillEllipse(gem,-3,62,6,6);
++            }
++            g.Restore(state);
++        }
++    }
++    [STAThread] static int Main(string[] args)
++    {
++        Application.EnableVisualStyles();
++        Application.SetCompatibleTextRenderingDefault(false);
++        string home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SoloStone");
++        string folder=Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,".."));
++        string tool=Path.Combine(folder,"对局修改器","单机炉石对局修改器.exe");
++        if(args.Length>0){
++            if(args.Length!=1 || args[0]!="--check")return 64;
++            using(var table=new WorkshopHome(home,tool))
++            using(var image=new Bitmap(table.Width,table.Height)){
++                foreach(Control control in table.Controls)GC.KeepAlive(control.Handle);
++                table.DrawToBitmap(image,new Rectangle(0,0,image.Width,image.Height));
++                var cmd=table.GameCommand();
++                if(!table.start.Enabled || cmd.Arguments!="launch --quiet" || cmd.FileName!=table.App ||
++                    cmd.WorkingDirectory!=Path.GetDirectoryName(table.App) || !cmd.CreateNoWindow || cmd.UseShellExecute)return 2;
++                if(!table.modifier.Enabled)return 3;
++                string buttons="";
++                foreach(Control c in table.Controls)if(c is Button)buttons+=c.Text+"|";
++                if(buttons!="开始游戏|修改器|版本与署名|")return 9;
++                table.playing=true;table.RefreshState();
++                if(table.start.Enabled)return 8;
++            }
++            using(var missing=new WorkshopHome(Path.Combine(home,"missing-for-check"),"")){
++                if(missing.start.Enabled || missing.modifier.Enabled)return 4;
++            }
++            return 0;
++        }
++        bool first;
++        using(var single=new Mutex(true,@"Local\SoloStone-Workshop-Home-1.1",out first)){
++            if(!first)return 0;
++            using(var form=new WorkshopHome(home,tool))Application.Run(form);
++        }
++        return 0;
++    }
++}
+
+diff --git a/src/workshop/panel/CardFilters.cs b/src/workshop/panel/CardFilters.cs
+new file mode 100644
+--- /dev/null
++++ b/src/workshop/panel/CardFilters.cs
+@@ -0,0 +1,97 @@
++using System;
++using System.IO;
++using System.Linq;
++using System.Text;
++using System.Collections.Generic;
++
++// Shared catalog classification.  Only the opening rule defines a secret or quest.
++internal static class CardFilters {
++ public const string Release="工坊新增 · 1.1";
++ static readonly HashSet<string> ReleaseCards=new HashSet<string>(new[]{
++  "GDB_140","TOY_809","ETC_210","GDB_854","REV_022","WON_113","WORK_027","BG31_BOB",
++  "VAC_523","BAR_079","TTN_751","YOG_530","ONY_005","VAC_464","SW_050","AV_113",
++  "TOY_501","TOY_373","GIFT_01","ETC_080","TOY_330"
++ },StringComparer.Ordinal);
++ public const string Recent="工坊新增 · 1.0";
++ static readonly HashSet<string> NewCards=new HashSet<string>(string.Join(" ",new[]{
++  "WON_046 WON_049 WON_061 WON_062 WON_067 WON_070 WON_073 WON_084 WON_108 WON_118 WON_128 WON_133 WON_136 WON_137 WON_303 WON_305 WON_306 WON_307 WON_310 WON_311 WON_315 WON_329 WON_330 WON_338 WON_339 DMF_044 DMF_059 DMF_067 DMF_532 AV_107 AV_201 AV_337 AV_704 ONY_022 ETC_111 DMF_511 YOP_001 YOP_033 YOP_034 BT_035 BT_235 EX1_193 EX1_197 EX1_198 LEG_RLK_034 LEG_RLK_039 LEG_RLK_071 LEG_RLK_077 LEG_RLK_705 LEG_RLK_752 RLK_116 RLK_121 RLK_506 RLK_602 RLK_814 REV_023 REV_308 REV_845 REV_946 SW_047 SW_055 SW_061 SW_066 SW_072 SW_088 SW_108 SW_429 SW_439 SW_442 BAR_310 BAR_311 BAR_313 BAR_541 BAR_801 BAR_812 BAR_878 WC_042 WC_701 TID_931 TSC_065",
++  "TSC_076 TTN_843 TTN_866 TTN_931 DEEP_006 DEEP_014 WW_329 WW_374 WW_410 WON_009 WON_012 WON_018 WON_024 WON_045 WON_081 WON_083 WON_086 WON_096 WON_097 WON_100 WON_114 WON_130 WON_141 WON_309 WON_323 WON_324 WON_325 WON_328 WON_331 WON_332 WON_333 WON_334 WON_337 WON_347 WON_350 WON_351 WON_357 TSC_909 TSC_915 TSC_637 TSC_642 TSC_654 TID_714 NX2_018 ETC_449 REV_990 REV_290 REV_602 JAM_009 NX2_010 NX2_051 RLK_518 RLK_955 NX2_021 RLK_219 RLK_843 RLK_951 GDB_322 GDB_454 GDB_310 GDB_463 GDB_870 YOP_020 DMF_066 SW_441 DMF_515 RLK_573 NX2_014 JAM_021 GDB_343 BAR_060 BAR_751 REV_356 ETC_086 NX2_024 BAR_026 TOY_646 VAC_934 RLK_104 RLK_921",
++  "BAR_069 BAR_750 TTN_832 TSC_940 SW_046 AV_328 TOY_517 TID_716 DED_516 SW_056 SW_089 SW_434 LEG_CS3_034 RLK_650 TSC_960 TOY_503 TOY_516 VAC_412 AV_211 ETC_321 DMF_523 DMF_533 VAC_514 RLK_070 RLK_554 RLK_833 REV_012 SW_463 BAR_072 TTN_861 AV_219 AV_323 DMF_100 DMF_238 REV_936 SW_076 TID_005 DMF_069 REV_319 TOY_641 WW_351 SW_043 BAR_551 SW_107 SW_412 JAM_022 AV_138 REV_351 ONY_025 ONY_027 SW_054 BAR_061 SW_093 WC_006 RLK_543 BAR_082 WC_040 REV_837 YOP_030 TOY_381 WW_435 DED_006 RLK_651 SW_062 REV_362 TSC_925 RLK_960 RLK_923 GDB_860 ETC_029 ETC_034 ETC_035 ETC_358 TSC_646 TSC_917 ONY_001 AV_112 TSC_060 BAR_876 WW_901",
++  "WW_826 BAR_846 TSC_610 BAR_045 ETC_101 RLK_915 DED_513 BAR_040 BAR_916 WW_820 WW_906 YOG_527 DMF_062 DMF_106 REV_900 NX2_027 AV_125 AV_262 YOP_014 RLK_916 SW_071 BAR_062 BAR_743 WC_024 TTN_080 WW_822 SW_307 DMF_121 WW_342 GDB_320 WW_366 JAM_030 SW_037 BAR_917 VAC_950 MAW_020 SW_021 WON_345 ONY_009 WW_440 MAW_008 ETC_026 LEG_CS3_028 REV_901 ETC_359 DMF_516 TSC_823 TSC_936 GDB_333 BAR_854 TTN_095 AV_334 WORK_041 DMF_189 DMF_531 TSC_632 RLK_957 WON_138 SW_315 WW_807 RLK_029 BT_740 TTN_456 ETC_072 BAR_748 DED_507 DMF_110 ONY_024 LEG_RLK_079 ETC_326 DMF_122 DMF_187 YOP_029 VAC_430 VAC_438 RLK_547 REV_313 REV_947 SW_059 BAR_065",
++  "TTN_714 TOY_006 TOY_037 TOY_046 WW_080 WON_116 RLK_917 WORK_010 SW_006 TSC_645 MIS_314 DEEP_005 ETC_370 GDB_864 WW_433 RLK_221 RLK_914 JAM_032 DMF_081 ETC_077 YOG_524 NX2_025 RLK_113 WW_397 AV_126 VAC_341 SW_317 WW_346 AV_325 DMF_221 RLK_539 DED_503 SW_305 VAC_701 DMF_091 YOP_022 VAC_327 EX1_195 SW_086 MAW_028 AV_335 TID_710 AV_294 DMF_111 SW_040 GIFT_02 GIFT_03 GIFT_04 GIFT_05 GIFT_06 GIFT_07 GIFT_08 GIFT_09 GIFT_10 GIFT_11 AV_710 REV_945 TTN_925 YOG_410 TTN_484 GDB_857 GDB_844 TOY_514 WW_818 GDB_443 JAM_026 JAM_027 MAW_025 RLK_654 SW_422 WON_014 TOY_507 RLK_601 YOG_510 AV_343 REV_318 WC_013 DED_505 MAW_029 TSC_911",
++  "TSC_210 TSC_916 TID_099 TID_003 TSC_083 TSC_086 TSC_942 REV_983 MIS_919 TTN_465 TOY_359 ETC_533 GDB_855 GDB_330 GDB_311 AV_291 WW_825 TID_077 DMF_060 DMF_226 WC_004 TOY_390 ETC_536 AV_341 RLK_845 RLK_830 REV_510 WW_367 DEEP_036 DMF_085 RLK_551 TOY_606 DED_007 BAR_307 ONY_011 TOY_500 DED_521 VAC_402 MIS_903 ONY_035 ETC_349 GDB_862 TID_707 GDB_723 GDB_303 TOY_806 TTN_716 WORK_015 TTN_468 TOY_916 MAW_022 REV_015 RLK_542 DMF_223 REV_375 REV_952 SW_070 DED_522 DMF_521 SW_042 BAR_915 WW_331 DEEP_023 RLK_220 TOY_810 SW_431 BAR_847 ETC_399 TTN_711 ETC_532 ETC_074 REV_253 WORK_070 TOY_851 YOG_511 GDB_227 GDB_478 SW_400 NX2_003 TTN_723",
++  "WON_139 VAC_423 DMF_115 WW_423 TSC_213 ETC_106 CS3_008 CS3_012 LEG_RLK_753 RLK_119 RLK_120 TOY_827 TOY_821 WORK_032 WW_819 WON_052 SC_783 TOY_386 SW_451 DEEP_034 NX2_007 TOY_894 TOY_895 TOY_896 AV_256 SW_306 VAC_337 TTN_715 WORK_019 RLK_532 CS3_021 SW_314 GDB_125 SW_444 WC_005 SW_452 WW_406 REV_517 RLK_209 ETC_081 ETC_337 DMF_708 REV_014 TOY_000 SC_023 ETC_836 DMF_525 RLK_593 WW_394 WC_029 MAW_034 DMF_056 ETC_087 JAM_029 ETC_410 RLK_531 ETC_208 ETC_110 YOG_501 DED_523 TOY_526 TSC_659 AV_222 RLK_548 TOY_670 YOG_403 WON_013 AV_136 WON_104 LEG_CS3_033 NX2_032 GDB_840 TTN_859 CS3_005 GDB_461 DED_008 SW_310 TSC_648 TTN_742 AV_711",
++  "ETC_328 AV_312 TOY_850 ETC_398 DMF_217 DEEP_019 SC_019 REV_750 VAC_425 VAC_929 YOP_010 GDB_728 TSC_753 AV_130 TSC_614 REV_338 ETC_102 DMF_065 VAC_937 WORK_009 BT_142 TSC_007 TSC_013 TSC_647 TTN_713 WW_382 TTN_722 JAM_013 DMF_519 TOY_102 GDB_127 GDB_442 GDB_134 TSC_070 TID_703 TID_700 RLK_804 NX2_015 TID_002 TID_085 TID_706 TID_717 TSC_017 TSC_826 WW_407 TID_074 TSC_064 TSC_212 TSC_609 NX2_035 YOG_515 YOG_517 YOG_523 YOG_526 TSC_638 TSC_640 TSC_631 TSC_633 AV_296 GDB_875 REV_841 WW_335 RLK_207 TID_004 BAR_552 RLK_659 SW_462 DMF_057 REV_939 YOG_411 YOG_518 YOG_521 YOG_528 YOG_519 WW_024 WW_326 BAR_848 GDB_456 BT_495 DMF_706",
++  "AV_100 AV_223 VAC_521 ONY_026 RLK_123 RLK_529 RLK_552 RLK_956 AV_213 AV_281 ONY_008 ONY_017 DMF_113 RLK_553 GDB_137 BAR_542 LEG_RLK_101 LEG_RLK_715 TSC_948 ETC_384 RLK_603 RLK_829 GDB_228 TTN_085 WC_806 SW_095 TSC_072 TSC_608 TOY_387 TOY_605 WW_816 TSC_055 ETC_200 EX1_194 AV_292 RLK_605 WC_007 TOY_881 YOG_513 TSC_923 ETC_305 TTN_483 MIS_100 REV_249 TID_001 LEG_RLK_125 BAR_881 YOG_505 TOY_877 BAR_534 DMF_530 ETC_417 BT_512 DMF_219 WORK_005 RLK_918 RLK_922 DMF_103 DMF_522 MIS_107 WW_427 RLK_818 JAM_002 TID_075 DMF_702 DEEP_011 TSC_651 WW_354 RLK_815 YOP_023 YOP_027 BAR_845 BAR_032 WC_021 AV_108 WW_336 GDB_305 TTN_831 TOY_883 TSC_058",
++  "DEEP_010 REV_307 TSC_932 WW_090 RLK_208 ETC_082 GDB_460 VAC_915 BAR_306 BAR_705 SW_041 WC_003 VAC_925 YOG_401 AV_264 BAR_871 JAM_010 LEG_CS3_032 WW_827 WW_042 RLK_607 WW_357 DMF_709 BAR_312 RLK_926 REV_513 TTN_907 TOY_824 TOY_820 VAC_446 SW_080 ETC_105 JAM_001 SW_060 TTN_833 BAR_033 BAR_043 WORK_011 REV_839 BT_352 NX2_006 MIS_911 DED_519 TSC_002 TSC_085 TID_704 TOY_358 WW_813 WORK_016 REV_509 VAC_960 DMF_705 GDB_231 LEG_RLK_710 SW_025 WC_025 RLK_828 DMF_520 RLK_824 TSC_054 TSC_922 TSC_928 TTN_479 YOG_512 TOY_505 TOY_518 WON_065 AV_401 ONY_007 ETC_833 DMF_120 NX2_002 BAR_035 TSC_073 ONY_020 TID_098 GDB_226 GDB_722 RLK_592 TOY_642",
++  "VAC_947 YOG_500 WW_809 YOG_506 TOY_893 LEG_RLK_226 TOY_382 REV_374 TOY_812 TSC_057 TSC_913 TSC_919 TSC_945 SW_437 TOY_826 RLK_910 RLK_550 RLK_867 GDB_878 RLK_909 NX2_016 AV_127 ETC_540 RLK_609 SW_012 SW_111 SW_445 BAR_063 DMF_237 RLK_924 TTN_078 BT_036 ETC_411 TTN_081 TSC_941 DMF_732 BAR_910 YOP_005 YOP_026 TOY_716 DMF_104 TOY_506 TOY_602 DMF_086 AV_129 AV_326 VAC_512 REV_332 TID_713 ETC_324 AV_321 SW_026 BAR_317 BAR_860 WW_347 YOP_028 SW_419 TOY_515 BAR_020 BAR_021 BAR_022 BAR_024 BAR_025 BAR_070 BAR_071 BAR_073 BAR_078 BAR_320 BAR_538 BAR_840 BAR_843 BAR_896 WC_008 WC_026 BAR_031 TSC_653 TTN_482 TOY_897 ETC_325 ETC_543",
++  "JAM_017 DEEP_029 ETC_075 ETC_318 ETC_369 ETC_376 ETC_338 WON_029 WON_058 WON_063 WON_085 WON_321 WON_031 WON_025 WON_099 WON_162 WON_365 WON_341 WON_048 WON_095 WON_340 WON_316 WON_314 WON_135 WON_300 WON_117 WON_140 WON_110 WON_051 WON_326 WON_342 WON_093 WON_344 WON_071 WON_317 WON_037 WON_033 WON_035 WON_021 WON_057 WON_056 AV_134 AV_141t SW_092 VAC_429 MAW_101 RLK_590 BAR_308 TTN_841 TOY_519 TOY_804 TOY_907 TSC_829 WW_387 LEG_RLK_744 REV_838 RLK_213 MIS_709 YOP_021 MAW_026 TOY_644 ETC_838 REV_360 REV_361 REV_363 REV_364 TSC_039 TSC_644 TSC_776 TSC_912 TSC_927 TSC_775 MIS_025 MIS_918 MIS_300 TOY_811 TOY_312 TOY_341 TOY_801 MIS_006",
++  "TOY_652 TOY_307 TOY_340 TOY_351 TOY_375 TOY_380 TOY_828 TOY_915 MIS_307 TOY_521 TOY_513 TOY_601 TOY_604 TOY_813 DMF_064 DMF_073 DMF_078 DMF_080 DMF_083 DMF_124 DMF_184 DMF_247 DMF_248 DMF_517 YOP_011 YOP_025 DMF_082 DMF_117 DMF_061 DMF_101 DMF_163 DMF_174 DMF_703 YOP_003 DMF_054 DMF_090 DMF_186 DMF_244 DMF_526 DMF_701 DMF_730 YOP_015 AV_121 AV_122 AV_124 AV_131 AV_132 AV_215 AV_293 AV_313 AV_340 AV_565 ONY_003 AV_123 WON_143 AV_212 AV_315 ONY_010 ONY_014 AV_224 AV_259 ONY_032 AV_209 AV_244 AV_402 NX2_011 REV_019 REV_938 REV_244 REV_336 REV_350 REV_958 REV_935 REV_352 REV_843 REV_956 REV_957 REV_933 MAW_033 REV_013",
++  "REV_252 REV_601 REV_906 DMF_105 ETC_028 BAR_030 SW_049 BAR_875 BAR_890 DMF_079 YOP_016 BAR_430 REV_826 WON_064 WW_332 ETC_320 ETC_099 WW_325 DED_506 WW_358 WW_360 WW_363 WW_365 WW_384 WW_403 WW_434 WW_436 WW_808 WW_823 WW_900 DED_004 DED_527 DED_504 DED_512 TOY_509 TOY_802 TOY_880 SW_023 ETC_542 ETC_334 WW_381 CS3_014 ETC_339 JAM_024 REV_371 WON_082 WON_320 WON_003 WON_308 AV_147 AV_268 AV_360 AV_657 AV_660 AV_664 TOY_808 VAC_922 VAC_921 VAC_323 VAC_404 VAC_520 VAC_916 VAC_951 JAM_020 LEG_CS3_017 DMF_227 TSC_217 VAC_928 TOY_643 AV_218 TID_708 ETC_362 DMF_700 MIS_701 REV_923 VAC_324 REV_920 MAW_012 REV_835 MAW_009",
++  "NX2_005 REV_353 REV_017 AV_139 DMF_053 SW_024 BAR_912 YOP_009 VAC_948 RLK_652 RLK_812 TOY_886 RLK_813 GDB_468 RLK_832 BAR_334 TTN_857 TOY_607 TOY_530 DEEP_004 AV_135 ETC_356 VAC_418 TTN_462 REV_016 ETC_742 VAC_700 AV_114 TSC_652 GDB_863 VAC_954 RLK_216 SW_032 TSC_020 DMF_071 ETC_079 ONY_013 VAC_329 VAC_335 NX2_001 GDB_301 WORK_014 TOY_353 ETC_535 MIS_104 WON_028 WORK_012 GDB_883 SW_034 MAW_027 BAR_841 TSC_702 TSC_939 REV_245 JAM_035 RLK_600 TTN_042 TTN_729 TTN_724 TTN_039 TTN_458 TTN_457 TTN_801 DEEP_024 YOG_525 TTN_490 DEEP_027 TTN_302 TTN_430 TTN_477 TTN_753 TTN_865 TTN_855t YOG_502 TTN_076 DMF_195 RLK_834 ETC_083 ETC_088 LEG_CS3_015",
++  "TSC_643 TTN_476 ETC_103 TTN_735 ETC_394 ONY_029 TTN_077 TTN_471 DEEP_015 TTN_087 TTN_700 TTN_734 TTN_852 TTN_921 TTN_730 TTN_719 TTN_860 TSC_215 WW_404 TSC_947 TOY_054 VAC_304 TSC_087 TSC_658 NX2_026 AV_295 WON_302 ONY_018 TSC_650 DED_001 ETC_375 TTN_940 TTN_955 WW_821 YOG_529 TTN_926 TTN_927 TTN_954 WC_022 WC_027 WC_028 WC_034 TOY_814 WW_345 TTN_480 DEEP_035 TOY_350 WW_810 TTN_732 TTN_906 REV_505 REV_840 REV_514 ETC_201 ETC_209 ETC_541 YOG_300 GDB_457 WON_010 WON_075 WON_111 WON_124 WON_125 WON_127 WON_131 WON_134 WON_304 WON_313 WON_322 SW_084 SW_413 SW_459 VAC_930 VAC_927 VAC_938 DMF_529 TTN_466 TTN_467 TTN_725 TTN_733",
++  "TTN_812 BAR_844 ETC_840 REV_917 TTN_731 TTN_844 SW_454 YOG_402 YOP_013 BAR_316 TTN_475 VAC_942 ETC_420 REV_020 DMF_202 DMF_235 BAR_720 BAR_744 BAR_888 WC_036 GDB_321 ETC_534 AV_137 DMF_707 AV_322 AV_329 AV_330 AV_338 BAR_041 BAR_549 DED_518 NX2_019 NX2_020 SW_027 SW_090 TTN_853 YOG_509 WC_020 WORK_008 SW_316 SW_432 SW_443 ONY_012 ETC_207 AV_282 TSC_056 WON_022 WW_811 WW_812 MAW_015 REV_842 TTN_470 CS3_002 CS3_009 DEEP_025 DMF_055 WW_600 RLK_544 RLK_819 SW_085 TSC_957 TTN_803 WW_027 WW_416 YOP_019 REV_372 AV_116 DEEP_003 DMF_084 GDB_139 TOY_884 VAC_457 VAC_431 WW_053 TOY_805 REV_248 RLK_537 AV_257 BAR_042 DED_524",
++  "LEG_RLK_224 WC_805 TSC_828 TTN_478 VAC_301 BAR_735 ETC_332 TTN_856 TTN_900 VAC_339 ETC_350 ETC_372 ETC_408 ETC_409 WON_142 SW_081 DMF_241 REV_961 MAW_030 BAR_074 BAR_075 BAR_076 BAR_077 SW_411 ONY_030 DMF_734 RLK_653 RLK_212 RLK_913 TTN_401 WW_814 WW_420 SW_036 DMF_125 BAR_902 WW_399 TOY_960 GDB_477 TID_000 TOY_383 GIFT_12 MIS_705 MIS_708 TTN_469 RLK_820 RLK_826 DEEP_026 TTN_728 RLK_546 DEEP_001 TOY_374 BAR_034 BAR_044 BAR_305 BAR_314 BAR_319 BAR_536 BAR_842 BAR_880 BAR_891 BAR_914 ONY_016 TTN_930 TTN_950 ETC_314 ETC_379 ETC_427 ETC_506 ETC_717 WORK_017 WORK_030 WORK_050 DMF_231 ETC_121 NX2_009 SW_074 TSC_943 WORK_031 WW_398 WW_377",
++  "DEEP_021 GDB_467 TTN_922 REV_240 AV_109 RLK_656 VAC_508 TTN_486 EX1_196 DMF_512 TTN_923 ONY_002 REV_247 DMF_222 RLK_210 TSC_952 GDB_123 AV_285 DMF_225 AV_277 DMF_514 MAW_005 MIS_308 MIS_711 ONY_028 SW_097 SW_110 SW_311 TTN_083 VAC_321 VAC_933 GDB_434 GDB_435 GDB_445 GDB_901 SW_064 TTN_845 SW_447 VAC_443 ETC_068 ETC_069 ETC_070 YOG_301 ONY_034 TSC_924 TSC_955 TSC_956 TSC_959 TTN_450 TTN_454 TTN_455 TTN_459 TTN_736 TTN_850 DMF_119 ETC_071 GDB_302 LEG_CS3_036 NX2_017 REV_239 RLK_534 RLK_540 SW_114 TTN_463 TTN_835 WON_098 WW_041 WW_043 WW_044 WW_441 GDB_117 GDB_119 GDB_471 GDB_473 GDB_135 GDB_229 GDB_232 GDB_444 GDB_450 GDB_455",
++  "GDB_720 GDB_861 GDB_721 GDB_726 GDB_141 ETC_363 ETC_364 ETC_365 REV_508 REV_834 REV_943 REV_942 REV_937 SC_001 SC_008 SC_009 SC_012 SC_015 SC_750 SC_751 SC_755 SC_759 SC_753 SC_754 SC_764 SC_760 SC_762 SC_761 SC_763 WW_001 WW_002 WW_009 WW_322 WW_334 WW_352 DEEP_009 DEEP_018 WW_437 WW_412 WW_442 WW_380 WW_378 WW_413 WW_324 DEEP_033 WW_349 WW_356 WW_426 WW_417 BAR_537 BAR_545 DMF_102 DMF_518 DMF_528 ETC_371 GDB_121 GDB_341 GDB_439 GDB_448 JAM_016 REV_021 TTN_924 VAC_435 VAC_440 VAC_463 WW_003 WW_430 AV_119 ETC_523 JAM_028 GDB_122 JAM_034 REV_378 LEG_RLK_082 MIS_902 RLK_927 TID_078 TID_719 TOY_800 TTN_830",
++  "VAC_332 VAC_524 VAC_952 WW_409 YOG_503 AV_128 AV_133 AV_143 AV_251 DEEP_016 LEG_RLK_115 MIS_710 REV_504 REV_930 SW_057 SW_446 TTN_726 VAC_328 VAC_447 VAC_527 VAC_936 WC_015 YOP_002 YOP_035 BAR_048 BAR_064 BAR_546 ONY_023 SW_112 SW_321 TOY_807 TSC_946 VAC_919 WON_336 YOG_082 BAR_037 VAC_408 GDB_451 REV_948 WC_803 WW_411 VAC_336 WW_428 BAR_081 GDB_132 GDB_479 MIS_305 RLK_817 ETC_089 GDB_230 RLK_571 TOY_376 VAC_413 WORK_024 WORK_042 WW_431 VAC_340 DED_511 BAR_919 AV_290 VAC_955 SC_756 DEEP_000 DMF_123 DED_508 DMF_534 JAM_023 MAW_016 MIS_026 ONY_031 SW_405 SW_418 VAC_437 WW_383 WORK_040 WC_023 TTN_718 TOY_391 AV_324 CS3_027",
++  "GDB_464 MIS_302 MIS_714 RLK_536 VAC_406 VAC_436 WON_335 WORK_007 WORK_028 WW_405 YOP_006 GDB_100 GDB_101 GDB_103 GDB_104 GDB_105 GDB_106 GDB_107 GDB_108 GDB_109 GDB_110 GDB_111 GDB_112 GDB_466 GDB_102 GDB_124 GDB_130 GDB_340 GDB_465 GDB_474 GDB_476 GDB_845 GDB_856 GDB_876 GDB_120 SC_400 SC_401 SC_403 SC_404 SC_405 SC_406 SC_407 SC_408 SC_409 SC_410 SC_411 SC_412 SC_413 SC_414 BAR_550 MAW_010 JAM_003 REV_825 REV_827 TTN_504 WC_033 DMF_107 MAW_006 CS3_016 DMF_513 REV_516 TOY_647 VAC_511 WC_035 WON_146 GDB_842 TOY_512 VAC_334 WON_011 SW_323 RLK_604 VAC_439 VAC_956 AV_238 AV_339 DMF_070 JAM_004 ETC_419 GDB_233 JAM_011",
++  "RLK_827 MIS_101 ONY_033 REV_934 TID_080 TOY_103 TOY_522 TOY_603 TSC_218 TTN_727 VAC_445 AV_284 BAR_911 CS3_029 DED_500 ETC_831 REV_242 RLK_655 RLK_658 RLK_825 SC_002 SC_757 SW_458 TOY_640 TOY_703 TTN_712 TTN_754 WW_051 BAR_918 DED_515 DMF_058 ETC_521 GDB_116 MIS_303 REV_314 REV_373 RLK_541 RLK_608 RLK_803 SW_044 SW_073 TOY_528 TOY_531 TSC_071 TSC_630 TSC_635 VAC_424 VAC_507 WW_091 AV_250 AV_286 DMF_108 JAM_036 MIS_027 REV_365 SW_109 TID_949 TOY_372 TTN_485 VAC_308 VAC_428 WON_036 WORK_063 WW_327 WW_408 BAR_324 NX2_034 RLK_217 RLK_831 TOY_100 VAC_946 WON_076 WW_373 YOP_004 ETC_104 GDB_877 RLK_970 ETC_425 ETC_329 AV_207",
++  "AV_333 MIS_700 RLK_569 TSC_772 TTN_487 TSC_069 WW_400 NX2_008 GDB_874 RLK_568 RLK_570 RLK_572 BAR_038 BAR_322 BAR_318 BAR_321 DED_514 DMF_524 DMF_733 GDB_304 ONY_036 REV_377 TOY_882 VAC_441 AV_267 BAR_080 BAR_315 DED_005 DMF_116 JAM_014 LEG_CS3_031 YOG_508 MAW_000 MAW_004 MAW_017 REV_370 RLK_950 SW_460 TID_920 TSC_649 VAC_410 VAC_931 AV_344 AV_400 AV_661 LEG_TTN_908 SC_011 TTN_854 WW_341 ETC_335 ETC_073 ETC_336 SW_417 TSC_061 VAC_558 WW_025 TTN_088 MIS_914 TTN_752 WW_432 GDB_237 AV_298 BAR_540 REV_916 TOY_878 WW_300 VAC_531 WW_415 YOG_520 SW_048 GDB_469 RLK_823 REV_250 TSC_074 VAC_532 REV_310 RLK_538 ETC_424 YOP_012 RLK_912",
++  "AV_331 CS3_003 SW_069 TOY_524 MAW_031 MAW_032 GDB_472 RLK_952 ETC_355 TOY_651 YOP_008 MAW_001 MAW_019 JAM_031 TSC_827 REV_921 VAC_426 ETC_206 WON_066 YOP_018 GDB_851 REV_311 SW_065 DEEP_002 WW_368 WON_023 AV_283 TOY_378 TOY_906 TSC_067 VAC_506 WON_079 TSC_933 TSC_209 DEEP_022 AV_115 ETC_312 ETC_382 ETC_385 DED_517 DEEP_013 DEEP_031 NX2_004 NX2_012 ONY_006 REV_369 RLK_206 TTN_460 VAC_416 VAC_526 WW_393 VAC_427 AV_342 DEEP_017 DMF_224 GDB_113 REV_334 RLK_211 RLK_911 SW_320 VAC_417 VAC_509 VAC_533 WW_052 REV_924 ETC_330 ETC_422 GDB_138 GDB_235 GDB_475 SW_001 SW_003 SW_457 TOY_511 TOY_943 VAC_944 WORK_021 DMF_249 WORK_026 WC_016",
++  "ETC_317 ETC_388 ETC_405 ETC_423 ETC_518 ETC_520 ETC_813 ETC_832 DEEP_007 GDB_440 NX2_023 REV_951 RLK_822 SW_113 TOY_357 VAC_924 VAC_945 WON_038 WON_092h WW_392 WW_401 SW_077 TOY_866 TSC_657 TTN_840 WW_375 TOY_527 MIS_105 NX2_013 REV_828 TSC_929 WW_422 YOP_017 MAW_002 SW_035 TTN_745 WORK_001 VAC_517 VAC_522 DEEP_037 ETC_205 NX2_029 TTN_317 JAM_000 JAM_012 JAM_015 JAM_018 JAM_033 TTN_441 TSC_944 RLK_816 RLK_919 WW_359 WORK_022 SW_028 SW_031 SW_039 SW_091 SW_313 SW_450 SW_428 SW_433 SW_436 AV_405 DED_501 DED_509 DED_510 SW_115 VAC_333 VAC_407 VAC_415 VAC_519 VAC_961 WW_379 SW_052 SW_322 REV_511 TTN_503 WON_015 ONY_019",
++  "GDB_136 TSC_052 YOG_507 GDB_843 GDB_841 AV_601 DEEP_012 ETC_428 REV_955 VAC_461 TOY_803 TTN_481 VAC_503 MIS_706 TTN_330 TOY_913 LEG_CS3_001 REV_829 DMF_229 ETC_367 GDB_129 MAW_014 REV_940 REV_960 RLK_218 RLK_527 TTN_744 WC_017 GDB_462 WW_425 DEEP_032 DMF_087 DMF_089 DMF_230 ETC_084 ETC_098 ETC_400 ETC_522 ETC_528 GDB_144 GDB_441 JAM_019 REV_506 TTN_079 VAC_421 VAC_501 WW_006 WW_418 DMF_068 TTN_951 TTN_075 TTN_092 TTN_415 TTN_429 TTN_737 TTN_800 TTN_858 TTN_903 TTN_960 YOG_516 TTN_721 TTN_862 DED_525 TOY_101 SC_013 TTN_932 VAC_957 ETC_316 TTN_090 AV_308 BT_323 DED_003 RLK_533 WON_103 DMF_088 REV_959 REV_507 WON_078 WW_092 VAC_907",
++  "WORK_025 SC_000 SC_003 SC_004 SC_020 SC_022 SC_758 SC_018 SC_752 SC_765 VAC_525 AV_142t AV_145 BAR_547 BAR_721 DED_502 ETC_076 JAM_025 REV_931 REV_950 TSC_211 TSC_079 WORK_013 WORK_020 WORK_043 WW_421 CS3_019 WW_026 VAC_442 WW_424 TTN_071 WW_010 WW_815 ETC_413 WW_395 DED_009 TOY_355 VAC_450 BAR_539 RLK_545 SW_078 WON_026 WON_039 WON_077 TTN_741 TID_709 VAC_449 RLK_567 TID_718 MAW_024 RLK_591 NX2_033 ETC_395 TSC_620 WW_402 VAC_926 TOY_388 WW_364 TOY_520 WON_040 VAC_529 AV_336 VAC_923 VAC_932 MAW_018 REV_515 TSC_032 LEG_RLK_085 ONY_004 RLK_225 ETC_078 TOY_504 VAC_935 TOY_823 GDB_128 AV_403 ETC_107 ETC_108 ETC_109 MAW_021",
++  "DEEP_020 TOY_028 DMF_188 YOP_007 TID_715 RLK_215 WON_090 WORK_004 BAR_879 ETC_386 TOY_645 TOY_825 TTN_842 TSC_023 TSC_934 AV_317 MAW_011 MIS_102 SW_440 SW_087 TOY_822 VAC_958 WW_824 GDB_131 WON_318 GDB_846 TTN_717 BAR_544 VAC_338 TID_744 REV_238 DMF_075 VAC_444 VAC_702 YOP_024 ETC_113 TOY_879 WON_053 TSC_006 WW_419 AV_226 DMF_236 DMF_109 RLK_677 YOG_522 REV_337 TOY_385 JAM_037 WORK_006 WW_348 VAC_432 ETC_387 MAW_003 WON_115 WON_105 GDB_234 DMF_240 VAC_420 TTN_920 GDB_142 WW_333 WW_337 GDB_143 WW_429 WON_145 GDB_145 VAC_409 REV_246 MAW_023 REV_011 GDB_118 AV_345 VAC_920 GDB_470 GDB_873 REV_925 REV_316 REV_000 REV_002 REV_006",
++  "NX2_044 SW_079 TOY_830 ETC_085 RLK_821 WON_027 AV_258 TOY_829 BAR_323 VAC_941 DMF_254 RLK_214 WON_144 AV_210 DMF_074 GDB_133 WON_041 MIS_916 TSC_641 GDB_447 VAC_959 SW_045 BE_EVENT_103 BE_EVENT_104 BE_EVENT_106 BE_EVENT_107 BE_EVENT_108 DMF_004 WON_091"
++ }).Split(' '),StringComparer.Ordinal);
++ public static bool InSet(string id,Dictionary<string,string> names,string filter){
++  if(filter==Release)return ReleaseCards.Contains(id);
++  return filter==Recent?NewCards.Contains(id):SetName(id,names)==filter;
++ }
++ public static readonly string[] Types={"全部类型","随从","法术","武器","英雄","地标","奥秘","任务","支线任务","任务线","被动","其他"};
++ public static string[] AvailableTypes(IEnumerable<string> kinds){
++  var available=new HashSet<string>(kinds,StringComparer.Ordinal);
++  if(available.Contains("任务线")||available.Contains("支线任务"))available.Add("任务");
++  return Types.Where(k=>k==Types[0]||available.Contains(k)).ToArray();
++ }
++ public static string Type(string printedType,string description,string status=null){
++  if(status=="被动")return "被动";
++  string type=(printedType??"").Trim(),rule=(description??"").TrimStart();
++  if(type=="法术"){
++   if(rule.StartsWith("奥秘：",StringComparison.Ordinal)||rule.StartsWith("奥秘:",StringComparison.Ordinal))return "奥秘";
++   if(rule.StartsWith("支线任务：",StringComparison.Ordinal)||rule.StartsWith("支线任务:",StringComparison.Ordinal))return "支线任务";
++   if(rule.StartsWith("任务线：",StringComparison.Ordinal)||rule.StartsWith("任务线:",StringComparison.Ordinal))return "任务线";
++   if(rule.StartsWith("任务：",StringComparison.Ordinal)||rule.StartsWith("任务:",StringComparison.Ordinal))return "任务";
++  }
++  return Types.Contains(type)?type:"其他";
++ }
++ public static bool MatchesType(string selected,string printedType,string description,string status=null){
++  if(string.IsNullOrEmpty(selected)||selected=="全部类型")return true;
++  string kind=Type(printedType,description,status);
++  return selected==kind||(selected=="任务"&&(kind=="支线任务"||kind=="任务线"));
++ }
++ public static Dictionary<string,string> LoadSets(string folder){
++  var result=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
++  string path=Path.Combine(folder,"sets.tsv");if(!File.Exists(path))return result;
++  foreach(string line in File.ReadLines(path,Encoding.UTF8)){
++   string[] row=line.TrimEnd('\r').Split('\t');
++   if(row.Length>=2&&row[0].Trim()!=""&&row[1].Trim()!="")result[row[0].Trim()]=row[1].Trim();
++  }
++  return result;
++ }
++ public static string SetName(string id,Dictionary<string,string> names){
++  if(string.IsNullOrEmpty(id))return "未分类";
++  string label;if(names!=null&&names.TryGetValue(id,out label))return label;
++  if(Specials.Series(id,out label))return label;
++  string code=id.StartsWith("VAN_",StringComparison.Ordinal)?"VAN":id.Split('_')[0];
++  if(names!=null&&names.TryGetValue(code,out label))return label;
++  return code;
++ }
++ public static bool MatchesCost(string selected,string printed){
++  if(string.IsNullOrEmpty(selected)||selected=="全部费用")return true;
++  int cost;if(!int.TryParse(printed,out cost))return false;
++  if(selected=="10 费以上")return cost>=10;
++  return selected==cost+" 费";
++ }
++}
+
+diff --git a/src/workshop/panel/DeckPage.cs b/src/workshop/panel/DeckPage.cs
+new file mode 100644
+--- /dev/null
++++ b/src/workshop/panel/DeckPage.cs
+@@ -0,0 +1,168 @@
++using System;
++using System.IO;
++using System.Text;
++using System.Linq;
++using System.Drawing;
++using System.Collections.Generic;
++using System.Windows.Forms;
++
++public sealed partial class DeckPage:UserControl{
++ static readonly Color Bg=Color.FromArgb(16,24,35),Card=Color.FromArgb(27,40,56),Ink=Color.FromArgb(240,245,249),Muted=Color.FromArgb(163,180,193),Accent=Color.FromArgb(85,215,179),Gold=Color.FromArgb(244,196,118);
++ readonly string folder;readonly Action<string> feedback;
++ readonly TextBox search=new TextBox(),name=new TextBox();readonly ComboBox mana=new ComboBox(),hero=new ComboBox(),rarity=new ComboBox(),cardType=new ComboBox(),setFilter=new ComboBox(),preset=new ComboBox();
++ readonly NumericUpDown limit=new NumericUpDown(),addCount=new NumericUpDown();
++ readonly ListView catalog=new ListView(),deck=new ListView();readonly Label summary=new Label(),status=new Label(),intro=new Label(),opponentStatus=new Label();
++ readonly Dictionary<string,CardInfo> cards=new Dictionary<string,CardInfo>(StringComparer.Ordinal);
++ readonly Dictionary<string,CardInfo> treasures=new Dictionary<string,CardInfo>(StringComparer.Ordinal);
++ readonly Dictionary<string,int> draft=new Dictionary<string,int>(StringComparer.Ordinal);
++ string selectedDeck="";bool changingPreset,snapshotPending;
++ DateTime catalogStamp=DateTime.MinValue,treasureStamp=DateTime.MinValue,setStamp=DateTime.MinValue;string activeStatus="";bool syncing;bool seeded=false,showTreasures;
++ Dictionary<string,string> setNames=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
++ sealed class CardInfo{public string Id,Name,Cost,Type,Description,Hero,Rarity,Category,Source,Status,Reason;public bool Passive{get{return Status=="被动";}}}
++ readonly Action<string> openIdeas;
++ public DeckPage(string folder,Action<string> feedback,Action<string> openIdeas=null){this.folder=folder;this.feedback=feedback??(s=>{});this.openIdeas=openIdeas;BackColor=Bg;ForeColor=Ink;Font=new Font("Microsoft YaHei UI",9.5f);MinimumSize=new Size(756,490);Dock=DockStyle.Fill;Build();Reload();}
++ Label TextLabel(string text,int size,Color color){return new Label{Text=text,ForeColor=color,Font=new Font("Microsoft YaHei UI",size),AutoSize=true};}
++ Button Button(string text,Action click,int width=92,bool primary=false){var b=new Button{Text=text,Width=width,Height=34,FlatStyle=FlatStyle.Flat,BackColor=primary?Accent:Card,ForeColor=primary?Bg:Ink,Font=new Font("Microsoft YaHei UI",9),Margin=new Padding(4,0,4,0)};b.FlatAppearance.BorderColor=primary?Accent:Color.FromArgb(64,86,104);b.Click+=(s,e)=>Guard(click);return b;}
++ void Guard(Action click){try{click();}catch(Exception e){MessageBox.Show(e.Message,"组牌操作失败",MessageBoxButtons.OK,MessageBoxIcon.Warning);Report(e.Message);}}
++ void Report(string text){feedback(text);}
++ FlowLayoutPanel Line(int height){return new FlowLayoutPanel{Dock=DockStyle.Top,Height=height,WrapContents=false,Padding=new Padding(0,4,0,0)};}
++ Button normalTab,treasureTab; Label poolCount;
++ void Build(){
++  var title=new Panel{Dock=DockStyle.Top,Height=72,BackColor=Bg,Padding=new Padding(16,7,12,4)};Controls.Add(title);var sub=TextLabel("双击左栏加牌，双击右栏减牌。被动宝藏不进入抽牌堆。",9,Muted);sub.Location=new Point(16,8);title.Controls.Add(sub);
++  normalTab=Button("普通卡牌",()=>SelectTreasures(false),100,true);treasureTab=Button("宝藏牌",()=>SelectTreasures(true),100);
++  normalTab.Location=new Point(16,35);treasureTab.Location=new Point(122,35);title.Controls.Add(normalTab);title.Controls.Add(treasureTab);
++  poolCount=TextLabel("",9,Muted);poolCount.Location=new Point(236,44);title.Controls.Add(poolCount);
++
++  if(openIdeas!=null){
++   var guide=Button("玩法与灵感",()=>openIdeas(selectedDeck),130);
++   guide.ForeColor=Gold;guide.FlatAppearance.BorderColor=Gold;
++   title.Controls.Add(guide);title.SizeChanged+=(s,e)=>guide.Location=new Point(title.ClientSize.Width-146,31);
++   guide.Location=new Point(title.ClientSize.Width-146,31);
++  }
++  var bottom=new Panel{Dock=DockStyle.Bottom,Height=35,BackColor=Bg,Padding=new Padding(16,3,8,2)};Controls.Add(bottom);status.Dock=DockStyle.Fill;status.ForeColor=Muted;status.Text="";bottom.Controls.Add(status);status.Paint+=DrawCurve;
++  var split=new SplitContainer{Dock=DockStyle.Fill,SplitterDistance=420,BackColor=Bg};split.SizeChanged+=(s,e)=>{if(split.Width>700){int desired=split.Width/2;if(split.SplitterDistance!=desired)split.SplitterDistance=desired;}};Controls.Add(split);split.BringToFront();
++  var left=split.Panel1;left.BackColor=Card;left.Padding=new Padding(12);var right=split.Panel2;right.BackColor=Card;right.Padding=new Padding(12);
++  var leftTop=new Panel{Dock=DockStyle.Top,Height=142,BackColor=Card};left.Controls.Add(leftTop);var searchLine=Line(40);leftTop.Controls.Add(searchLine);search.Width=220;search.Margin=new Padding(3,6,8,0);search.TextChanged+=(s,e)=>Filter();searchLine.Controls.Add(search);searchLine.Controls.Add(Button("搜索",Filter,70));
++  var filters=Line(41);leftTop.Controls.Add(filters);var filters2=Line(41);leftTop.Controls.Add(filters2);
++  foreach(var box in new[]{mana,hero,cardType,rarity,setFilter}){box.DropDownStyle=ComboBoxStyle.DropDownList;box.Width=101;box.Margin=new Padding(3,5,6,0);box.SelectedIndexChanged+=(s,e)=>Filter();}
++  foreach(var box in new[]{mana,hero,cardType})filters.Controls.Add(box);
++  foreach(var box in new[]{rarity,setFilter})filters2.Controls.Add(box);setFilter.Width=134;setFilter.DropDownWidth=204;setFilter.MaxDropDownItems=16;
++  filters2.Controls.Add(Button("清筛选",ResetFilters,75));
++  mana.Items.Add("全部费用");for(int i=0;i<=10;i++)mana.Items.Add(i==10?"10 费以上":i+" 费");mana.SelectedIndex=0;
++  hero.Items.Add("全部职业");hero.SelectedIndex=0;cardType.Items.AddRange(CardFilters.Types);cardType.SelectedIndex=0;rarity.Items.Add("全部稀有度");rarity.SelectedIndex=0;setFilter.Items.Add("全部扩展包");setFilter.SelectedIndex=0;
++  leftTop.Controls.Remove(searchLine);leftTop.Controls.Add(searchLine);
++  var leftActions=new Panel{Dock=DockStyle.Bottom,Height=82,BackColor=Card};left.Controls.Add(leftActions);var a=Line(42);leftActions.Controls.Add(a);a.Controls.Add(TextLabel("加入张数",9,Muted));addCount.Minimum=1;addCount.Maximum=99;addCount.Value=1;addCount.Width=65;addCount.Margin=new Padding(8,4,8,0);a.Controls.Add(addCount);a.Controls.Add(Button("加入套牌",AddSelected,104,true));var hint=TextLabel("搜卡名、来源或编号，悬停查看效果。",9,Muted);hint.Dock=DockStyle.Bottom;hint.Height=30;hint.AutoSize=false;leftActions.Controls.Add(hint);
++  catalog.Dock=DockStyle.Fill;catalog.View=View.Details;catalog.FullRowSelect=true;catalog.MultiSelect=false;catalog.HideSelection=false;catalog.ShowItemToolTips=true;catalog.DoubleClick+=(s,e)=>Guard(AddSelected);catalog.BackColor=Card;catalog.ForeColor=Ink;catalog.BorderStyle=BorderStyle.None;catalog.Columns.Add("卡牌",140);catalog.Columns.Add("费用",44);catalog.Columns.Add("职业",80);catalog.Columns.Add("稀有度",95);
++  catalog.SizeChanged+=(s,e)=>{catalog.Columns[0].Width=Math.Max(100,catalog.ClientSize.Width-227);};left.Controls.Add(catalog);catalog.BringToFront();leftTop.BringToFront();leftActions.BringToFront();
++  var rightTop=new Panel{Dock=DockStyle.Top,Height=112,BackColor=Card};right.Controls.Add(rightTop);var r1=Line(40);rightTop.Controls.Add(r1);r1.Controls.Add(TextLabel("套牌名称",9,Muted));name.Width=150;name.Text="我的套牌";name.Margin=new Padding(8,5,8,0);r1.Controls.Add(name);r1.Controls.Add(TextLabel("上限",9,Muted));limit.Minimum=5;limit.Maximum=99;limit.Value=30;limit.Width=55;limit.Margin=new Padding(7,4,0,0);limit.ValueChanged+=(s,e)=>{UpdateSummary();Guard(SaveCurrent);};
++  name.Leave+=(s,e)=>Guard(CommitTitle);
++  name.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter||e.KeyCode==Keys.Escape){e.SuppressKeyPress=true;if(e.KeyCode==Keys.Enter)Guard(CommitTitle);else name.Text=selectedDeck;name.SelectAll();}};r1.Controls.Add(limit);
++  var r2=Line(43);rightTop.Controls.Add(r2);r2.Controls.Add(Button("补齐至上限",Fill,106));r2.Controls.Add(Button("随机趣味套牌",Randomize,113));r2.Controls.Add(Button("减少选中",RemoveSelected,90));rightTop.Controls.Remove(r1);rightTop.Controls.Add(r1);
++  summary.Dock=DockStyle.Bottom;summary.Height=29;summary.ForeColor=Gold;summary.Font=new Font("Microsoft YaHei UI",10,FontStyle.Bold);rightTop.Controls.Add(summary);
++  var rightBottom=new Panel{Dock=DockStyle.Bottom,Height=157,BackColor=Card};right.Controls.Add(rightBottom);var b1=Line(42);rightBottom.Controls.Add(b1);preset.Width=150;preset.DropDownWidth=288;preset.IntegralHeight=false;preset.DropDownHeight=358;preset.AutoCompleteSource=AutoCompleteSource.ListItems;preset.AutoCompleteMode=AutoCompleteMode.SuggestAppend;preset.DropDownStyle=ComboBoxStyle.DropDownList;preset.Margin=new Padding(3,5,8,0);b1.Controls.Add(preset);preset.SelectedIndexChanged+=(s,e)=>{if(!changingPreset)Guard(LoadPreset);};b1.Controls.Add(Button("新建套牌",NewPreset,79));b1.Controls.Add(copyButton=Button("复制套牌",CopyDeck,79));
++  var b2=Line(43);rightBottom.Controls.Add(b2);b2.Controls.Add(useButton=Button("启用自组牌",Apply,106,true));b2.Controls.Add(Button("恢复普通套牌",Disable,106));
++  var b3=Line(43);rightBottom.Controls.Add(b3);b3.Controls.Add(opponentButton=Button("启用对手套牌",ApplyOpponent,120,true));b3.Controls.Add(Button("恢复默认对手",DisableOpponent,120));opponentStatus.AutoEllipsis=true;opponentStatus.ForeColor=Gold;opponentStatus.TextAlign=ContentAlignment.MiddleLeft;
++  title.Controls.Add(opponentStatus);
++  Action fitStatus=()=>opponentStatus.SetBounds(title.ClientSize.Width/2+16,4,title.ClientSize.Width/2-32,25);
++  title.SizeChanged+=(s,e)=>fitStatus();fitStatus();
++  intro.Dock=DockStyle.Bottom;intro.Height=28;intro.ForeColor=Muted;intro.Text="对手套牌适用标准、狂野和乱斗。";rightBottom.Controls.Add(intro);rightBottom.Controls.Remove(b2);rightBottom.Controls.Add(b2);rightBottom.Controls.Remove(b1);rightBottom.Controls.Add(b1);SetupDeckButtons(rightBottom,b2,b1);
++  deck.Dock=DockStyle.Fill;deck.View=View.Details;deck.FullRowSelect=true;deck.MultiSelect=false;deck.HideSelection=false;deck.ShowItemToolTips=true;deck.DoubleClick+=(s,e)=>Guard(RemoveSelected);deck.BackColor=Card;deck.ForeColor=Ink;deck.BorderStyle=BorderStyle.None;deck.Columns.Add("卡牌",138);deck.Columns.Add("张数",42);deck.Columns.Add("费用",42);deck.Columns.Add("编号",100);deck.SizeChanged+=(s,e)=>deck.Columns[3].Width=Math.Max(102,deck.ClientSize.Width-241);right.Controls.Add(deck);
++  left.Controls.Remove(leftTop);left.Controls.Remove(leftActions);left.Controls.Remove(catalog);left.Controls.Add(catalog);left.Controls.Add(leftActions);left.Controls.Add(leftTop);
++  right.Controls.Remove(rightTop);right.Controls.Remove(rightBottom);right.Controls.Remove(deck);right.Controls.Add(deck);right.Controls.Add(rightBottom);right.Controls.Add(rightTop);StyleInputs();UpdateSummary();
++ }
++ public void SelectTreasures(bool value){if(showTreasures==value)return;showTreasures=value;normalTab.BackColor=value?Card:Accent;normalTab.ForeColor=value?Ink:Bg;normalTab.FlatAppearance.BorderColor=value?Card:Accent;treasureTab.BackColor=value?Gold:Card;treasureTab.ForeColor=value?Bg:Ink;treasureTab.FlatAppearance.BorderColor=value?Gold:Card;syncing=true;try{ReloadFilters();}finally{syncing=false;}catalog.Columns[3].Text=value?"类别":"稀有度";search.Text="";Filter();Report(value?"可搜魔古信徒、野猪或牌名，分类中可单独筛选衍生牌。":"正在浏览普通牌");}
++ void StyleInputs(){Color field=Color.FromArgb(17,29,42);foreach(Control c in new Control[]{search,name,mana,hero,rarity,cardType,setFilter,preset,limit,addCount}){c.BackColor=field;c.ForeColor=Ink;}}
++ string CardsFile(){return Path.Combine(folder,"cards.tsv");}
++ string DeckFile(){return Path.Combine(folder,"deck.tsv");}
++ string OpponentFile(){return Path.Combine(folder,"opponent-deck.tsv");}
++ string PresetDir(){return Path.Combine(folder,"Decks");}
++ public void Reload(){try{bool changed=false;string path=CardsFile();if(File.Exists(path)){var stamp=File.GetLastWriteTimeUtc(path);if(stamp!=catalogStamp){cards.Clear();foreach(string line in File.ReadLines(path,Encoding.UTF8)){var p=line.TrimEnd('\r').Split('\t');if(p.Length<5||string.IsNullOrEmpty(p[0]))continue;cards[p[0]]=new CardInfo{Id=p[0],Name=p[1],Cost=p[2],Type=p[3],Description=p[4],Hero=p.Length>5?p[5]:"",Rarity=p.Length>6?p[6]:""};}catalogStamp=stamp;changed=true;}}path=Path.Combine(folder,"treasure-cards.tsv");if(File.Exists(path)){var stamp=File.GetLastWriteTimeUtc(path);if(stamp!=treasureStamp){treasures.Clear();foreach(string line in File.ReadLines(path,Encoding.UTF8)){var p=line.TrimEnd('\r').Split('\t');if(p.Length<10||string.IsNullOrEmpty(p[0]))continue;Specials.Decorate(p);treasures[p[0]]=new CardInfo{Id=p[0],Name=p[1],Cost=p[2],Type=p[3],Description=p[4],Hero=p[5],Category=p[6],Source=p[7],Status=p[8],Reason=p[9],Rarity=p[0].StartsWith("VAN_",StringComparison.Ordinal)&&p[6]=="其他收藏牌"?"经典版本":""};}treasureStamp=stamp;changed=true;}}path=Path.Combine(folder,"sets.tsv");var setsTime=File.GetLastWriteTimeUtc(path);if(setsTime!=setStamp){setNames=CardFilters.LoadSets(folder);setStamp=setsTime;changed=true;}if(changed){foreach(string id in cards.Values.Where(c=>c.Category=="其他收藏牌"&&c.Id.StartsWith("VAN_",StringComparison.Ordinal)).Select(c=>c.Id).ToArray())cards.Remove(id);foreach(var c in treasures.Values.Where(c=>c.Id.StartsWith("VAN_",StringComparison.Ordinal)&&c.Category=="其他收藏牌"&&c.Status=="可用")){
++ CardInfo original;
++ if(cards.TryGetValue(c.Id.Substring(4),out original))c.Rarity=original.Rarity;
++ cards[c.Id]=c;
++}syncing=true;try{ReloadFilters();}finally{syncing=false;}Filter();RenderDeck();}ReadStatus();RefreshPresets();if(!seeded&&cards.Count>0){seeded=true;SeedApplied();} }catch(Exception e){Report("读取组牌资料失败，"+e.Message);}}
++ void SeedApplied(){string active="";string path=DeckFile();if(File.Exists(path)){var lines=File.ReadAllLines(path,Encoding.UTF8);if(lines.Length>1&&lines[0].StartsWith("V2\t",StringComparison.Ordinal))active=lines[0].Split('\t')[1];}string last=LastPreset();string choose=last!=""&&preset.Items.Contains(last)?last:active!=""&&preset.Items.Contains(active)?active:preset.Items.Count>0?(string)preset.Items[0]:"";if(choose!=""){changingPreset=true;preset.SelectedItem=choose;changingPreset=false;LoadPreset();}else ClearSelection();}
++
++ void ReadStatus(){string path=DeckFile();string first=File.Exists(path)?File.ReadLines(path,Encoding.UTF8).FirstOrDefault()??"":"OFF";var p=first.Split('\t');activeStatus=p[0]=="V2"&&p.Length>=3?"我方已启用「"+p[1]+"」":p[0]=="OFF"?"我方为普通套牌":"我方套牌格式待检查";string opponent=OpponentTitle();opponentStatus.Text=opponent!=""?"对手：「"+opponent+"」":"对手：默认套牌";opponentStatus.Tag=opponent;UpdateSummary();}
++ string OpponentTitle(){string path=OpponentFile();return File.Exists(path)?DeckTitle(File.ReadLines(path,Encoding.UTF8).FirstOrDefault()):"";}
++ bool VisibleTreasure(CardInfo c){return c!=null&&c.Status!="图鉴"&&Specials.Visible(c.Id,c.Category,c.Status);}
++ void ReloadFilters(){string h=hero.SelectedItem as string,r=rarity.SelectedItem as string,m=mana.SelectedItem as string,kind=cardType.SelectedItem as string,set=setFilter.SelectedItem as string;var pool=(showTreasures?treasures.Values.Where(VisibleTreasure):cards.Values.AsEnumerable()).ToArray();syncing=true;try{mana.SelectedItem=m;if(mana.SelectedIndex<0)mana.SelectedIndex=0;hero.Items.Clear();hero.Items.Add("全部职业");foreach(string s in pool.Select(c=>c.Hero).Where(s=>s!="").Distinct().OrderBy(s=>s))hero.Items.Add(s);hero.SelectedIndex=hero.Items.Contains(h)?hero.Items.IndexOf(h):0;rarity.Items.Clear();rarity.Items.Add(showTreasures?"全部类别":"全部稀有度");foreach(string s in pool.Select(c=>showTreasures?c.Category:c.Rarity).Where(s=>s!=""&&s!="经典版本").Distinct().OrderBy(s=>s))rarity.Items.Add(s);if(!showTreasures)rarity.Items.Add("经典版本");rarity.SelectedIndex=rarity.Items.Contains(r)?rarity.Items.IndexOf(r):0;cardType.Items.Clear();cardType.Items.AddRange(CardFilters.AvailableTypes(pool.Select(c=>CardFilters.Type(c.Type,c.Description,c.Status))));cardType.SelectedIndex=kind!=null&&cardType.Items.Contains(kind)?cardType.Items.IndexOf(kind):0;setFilter.Items.Clear();setFilter.Items.Add("全部扩展包");if(!showTreasures)setFilter.Items.AddRange(new[]{CardFilters.Release,CardFilters.Recent});foreach(string s in pool.Select(c=>CardFilters.SetName(c.Id,setNames)).Distinct().OrderBy(s=>s))setFilter.Items.Add(s);setFilter.SelectedIndex=setFilter.Items.Contains(set)?setFilter.Items.IndexOf(set):0;}finally{syncing=false;}}
++ void ResetFilters(){syncing=true;try{search.Clear();mana.SelectedIndex=hero.SelectedIndex=rarity.SelectedIndex=cardType.SelectedIndex=setFilter.SelectedIndex=0;}finally{syncing=false;}Filter();}
++ IEnumerable<CardInfo> Filtered(){string q=search.Text.Trim();string h=hero.SelectedItem as string,r=rarity.SelectedItem as string,kind=cardType.SelectedItem as string,set=setFilter.SelectedItem as string,m=mana.SelectedItem as string;return (showTreasures?treasures.Values:cards.Values).Where(c=>{return (!showTreasures||VisibleTreasure(c))&&(q==""||c.Name.IndexOf(q,StringComparison.OrdinalIgnoreCase)>=0||c.Id.IndexOf(q,StringComparison.OrdinalIgnoreCase)>=0||c.Description.IndexOf(q,StringComparison.OrdinalIgnoreCase)>=0||(showTreasures&&((c.Source??"").IndexOf(q,StringComparison.OrdinalIgnoreCase)>=0||(c.Category??"").IndexOf(q,StringComparison.OrdinalIgnoreCase)>=0)))&&CardFilters.MatchesCost(m,c.Cost)&&CardFilters.MatchesType(kind,c.Type,c.Description,c.Status)&&(set==null||set=="全部扩展包"||CardFilters.InSet(c.Id,setNames,set))&&(h==null||h=="全部职业"||c.Hero==h)&&(r==null||r==(showTreasures?"全部类别":"全部稀有度")||(r=="经典版本"&&!showTreasures?c.Id.StartsWith("VAN_",StringComparison.Ordinal):(showTreasures?c.Category:c.Rarity)==r));});}
++ void Filter(){if(catalog==null||syncing)return;catalog.BeginUpdate();catalog.Items.Clear();foreach(var c in Filtered().OrderBy(c=>showTreasures?Specials.Order(c.Id):0).ThenBy(c=>c.Name)){var item=new ListViewItem(c.Name+(c.Id.StartsWith("VAN_",StringComparison.Ordinal)&&!showTreasures?"〔经典〕":""));item.SubItems.Add(c.Cost);item.SubItems.Add(c.Hero);item.SubItems.Add(showTreasures?c.Category:c.Rarity);if(c.Rarity=="传说"||c.Passive||(showTreasures&&Specials.Order(c.Id)<2))item.ForeColor=Gold;item.ToolTipText=c.Name+" · "+c.Id+" · "+CardFilters.SetName(c.Id,setNames)+" · "+CardFilters.Type(c.Type,c.Description)+"\n"+c.Description+(showTreasures?"\n"+c.Source+" · "+c.Status:"");item.Tag=c.Id;catalog.Items.Add(item);}catalog.EndUpdate();
++ int total=showTreasures?treasures.Values.Count(VisibleTreasure):cards.Count;
++ poolCount.Text=(catalog.Items.Count==total?"共 "+total+" 张":catalog.Items.Count+" / "+total+" 张")+(showTreasures?"    含衍生牌":"    含经典版本");}
++ CardInfo Lookup(string id){CardInfo c;if(treasures.TryGetValue(id,out c)&&c.Passive)return c;if(cards.TryGetValue(id,out c))return c;treasures.TryGetValue(id,out c);return c;}
++ int Total(){return draft.Values.Sum();}
++ void DrawCurve(object sender,PaintEventArgs e){
++  int[] bars=new int[9];int sum=0;
++  foreach(var pair in draft){CardInfo c=Lookup(pair.Key);if(c==null||c.Passive)continue;int cost=Math.Max(0,Cost(c));sum+=cost*pair.Value;bars[Math.Min(8,cost)]+=pair.Value;}
++  var g=e.Graphics;int max=Math.Max(1,bars.Max()),step=(status.Width-225)/9;
++  TextRenderer.DrawText(g,"法力曲线",Font,new Point(0,5),Ink);
++  for(int i=0;i<9;i++){
++   int x=82+i*step;int w=Math.Max(12,step-32);
++   TextRenderer.DrawText(g,i==8?"8+":i.ToString(),Font,new Point(x,5),Muted);
++   using(var pen=new SolidBrush(Card))g.FillRectangle(pen,x+24,6,w,17);
++   int h=bars[i]==0?0:Math.Max(2,bars[i]*17/max);
++   using(var pen=new SolidBrush(i>5?Gold:Accent))g.FillRectangle(pen,x+24,23-h,w,h);
++  }
++  TextRenderer.DrawText(g,NonPassive()==0?"平均费用  —":"平均费用  "+((double)sum/NonPassive()).ToString("0.0"),Font,new Point(status.Width-115,5),Gold);
++ }
++ void UpdateSummary(){status.Invalidate();summary.AutoEllipsis=true;summary.Text=Total()+" / "+(int)limit.Value+" 张"+(NonPassive()<Total()?"  含 "+(Total()-NonPassive())+" 被动":"")+"   ·   "+(Total()>(int)limit.Value?"已超上限，请减少卡牌":activeStatus);}
++ int NonPassive(){return draft.Where(p=>Lookup(p.Key)!=null&&!Lookup(p.Key).Passive).Sum(p=>p.Value);}
++ void RenderDeck(){string selected=deck.SelectedItems.Count>0?deck.SelectedItems[0].Tag as string:null;deck.BeginUpdate();deck.Items.Clear();foreach(var pair in draft.OrderBy(p=>Lookup(p.Key)==null?p.Key:Lookup(p.Key).Name)){CardInfo c=Lookup(pair.Key);var row=new ListViewItem(c==null?pair.Key:c.Name+(c.Passive?"〔被动〕":""));row.SubItems.Add(pair.Value.ToString());row.SubItems.Add(c==null?"?":c.Cost);row.SubItems.Add(pair.Key);row.ToolTipText=(c==null?pair.Key:c.Name+" · "+c.Id+"\n"+c.Description)+" ×"+pair.Value;row.Tag=pair.Key;deck.Items.Add(row);if(pair.Key==selected)row.Selected=true;}deck.EndUpdate();UpdateSummary();}
++ void AddSelected(){if(selectedDeck=="")throw new Exception("请先点「新建套牌」。");if(catalog.SelectedItems.Count==0)throw new Exception("请先在左侧选中卡牌");string id=(string)catalog.SelectedItems[0].Tag;CardInfo c=null;if(showTreasures)treasures.TryGetValue(id,out c);else cards.TryGetValue(id,out c);if(c==null||c.Status=="图鉴")throw new Exception("图鉴卡只能查看，不能加入套牌");int count=(int)addCount.Value;if(Total()+count>(int)limit.Value)throw new Exception("加入后会超过当前套牌上限");draft[id]=(draft.ContainsKey(id)?draft[id]:0)+count;RenderDeck();SaveCurrent();Report("已加入 "+c.Name+" ×"+count);}
++ void RemoveSelected(){if(deck.SelectedItems.Count==0)throw new Exception("请先在右侧选中卡牌");string id=(string)deck.SelectedItems[0].Tag;int count=(int)addCount.Value;draft[id]-=Math.Min(draft[id],count);if(draft[id]==0)draft.Remove(id);RenderDeck();SaveCurrent();Report("已减少选中卡牌");}
++ void Fill(){if(selectedDeck=="")throw new Exception("请先新建或选择一套牌。");int max=(int)limit.Value;if(Total()>max)throw new Exception("套牌已超过当前上限，请先减少卡牌");if(draft.ContainsKey("JAIL_397")&&NonPassive()+max-Total()>89)throw new Exception("指挥官碧阿崔克丝需要给十张复制留出位置，请减少普通牌或先移除这张卡");var pool=Filtered().Where(c=>!c.Passive&&c.Status!="图鉴"&&(max<=89||c.Id!="JAIL_397")).ToArray();if(pool.Length==0)throw new Exception("当前筛选条件下没有可补齐的普通或主动卡牌");var groups=new[]{pool.Where(c=>Cost(c)<=3).ToArray(),pool.Where(c=>Cost(c)>=4&&Cost(c)<=6).ToArray(),pool.Where(c=>Cost(c)>=7).ToArray()};var rng=new Random();int step=0;while(Total()<max){int group=step++%3;var candidates=groups[group].Length==0?pool:groups[group];string id=candidates[rng.Next(candidates.Length)].Id;draft[id]=(draft.ContainsKey(id)?draft[id]:0)+1;}RenderDeck();SaveCurrent();Report("已从当前筛选结果补齐到 "+max+" 张");}
++ static int Cost(CardInfo c){int value;return int.TryParse(c.Cost,out value)?value:0;}
++ void Randomize(){int max=(int)limit.Value;var all=Filtered().Where(c=>!c.Passive&&c.Status!="图鉴"&&(max<=89||c.Id!="JAIL_397")).ToArray();if(all.Length==0)throw new Exception("当前筛选条件下没有可随机的卡牌");NewPreset();limit.Value=max;var rng=new Random();while(Total()<max){string id=all[rng.Next(all.Length)].Id;draft[id]=(draft.ContainsKey(id)?draft[id]:0)+1;}RenderDeck();SaveCurrent();Report("已从当前筛选结果生成新套牌，原套牌已保存");}
++ void CommitTitle(){
++  if(changingPreset||selectedDeck=="")return;
++  try{RenamePreset();}finally{name.Text=selectedDeck;}
++ }
++ void CopyDeck(){
++  if(selectedDeck=="")throw new Exception("先选择要复制的套牌。");
++  string stem=selectedDeck.Substring(0,Math.Min(selectedDeck.Length,38))+" 副本",title=stem;
++  int index=2;
++  while(File.Exists(PresetPath(title)))title=stem+index++;
++  var lines=new List<string>{"V2\t"+title+"\t"+(int)limit.Value};
++  foreach(var pair in draft.OrderBy(x=>x.Key,StringComparer.Ordinal))lines.Add(pair.Key+"\t"+pair.Value);
++  Atomic(PresetPath(title),string.Join("\n",lines)+"\n");
++  RefreshPresets();preset.SelectedItem=title;Report("已打开副本，修改不会影响原套牌。");
++ }
++ void NewPreset(){string title="新套牌";int index=2;while(File.Exists(PresetPath(title))){title="新套牌"+index++;}selectedDeck=title;snapshotPending=false;draft.Clear();name.Text=title;limit.Value=30;SaveCurrent();RefreshPresets();changingPreset=true;preset.SelectedItem=title;changingPreset=false;RememberPreset(title);RenderDeck();Report("已新建「"+title+"」，编辑会自动保存");}
++
++ string ValidName(){string s=name.Text.Trim();if(s.Length<1||s.Length>50||s.IndexOfAny(Path.GetInvalidFileNameChars())>=0||s.EndsWith(".")||s.EndsWith(" ")||s.IndexOf('\t')>=0||s.IndexOf('\r')>=0||s.IndexOf('\n')>=0)throw new Exception("套牌名须为 1～50 个字，且不能含文件名特殊符号或以点结尾");string stem=s.Split('.')[0].ToUpperInvariant();if(new[]{"CON","PRN","AUX","NUL","COM1","COM2","COM3","COM4","COM5","COM6","COM7","COM8","COM9","LPT1","LPT2","LPT3","LPT4","LPT5","LPT6","LPT7","LPT8","LPT9"}.Contains(stem))throw new Exception("这个名称是系统保留名称，请换一个");return s;}
++ string Format(){int total=Total();if(total<5||total>(int)limit.Value)throw new Exception("套牌需要 5～当前上限张卡牌");if(NonPassive()<5)throw new Exception("至少需要 5 张非被动卡牌进入抽牌堆");if(NonPassive()>89&&draft.ContainsKey("JAIL_397"))throw new Exception("指挥官碧阿崔克丝会额外加入十张复制，当前张数须不超过 89，请留出十张位置");foreach(var id in draft.Keys){CardInfo c=Lookup(id);if(c==null||c.Status=="图鉴")throw new Exception("卡牌不可用："+id);}var lines=new List<string>{"V2\t"+ValidName()+"\t"+(int)limit.Value};foreach(var pair in draft.OrderBy(p=>p.Key,StringComparer.Ordinal))lines.Add(pair.Key+"\t"+pair.Value);return string.Join("\n",lines)+"\n";}
++ static void Atomic(string path,string body){Directory.CreateDirectory(Path.GetDirectoryName(path));string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";File.WriteAllText(temp,body,new UTF8Encoding(false));try{if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);}finally{if(File.Exists(temp))File.Delete(temp);}}
++ void Apply(){if(selectedDeck=="")throw new Exception("请先新建或选择套牌");if(name.Text.Trim()!=selectedDeck)RenamePreset();Atomic(DeckFile(),Format());ReadStatus();Report("已启用自组牌。下局乱斗也会优先使用这副牌。");}
++ void Disable(){Atomic(DeckFile(),"OFF\n");ReadStatus();Report("已恢复普通套牌。下局乱斗按玩法发牌。");}
++ void ApplyOpponent(){if(selectedDeck=="")throw new Exception("请先新建或选择套牌");if(name.Text.Trim()!=selectedDeck)RenamePreset();Atomic(OpponentFile(),Format());ReadStatus();Report("已启用对手套牌。下局标准、狂野或乱斗生效，对手职业不变。");}
++ void DisableOpponent(){Atomic(OpponentFile(),"OFF\n");ReadStatus();Report("已恢复默认对手。下局乱斗按玩法发牌。");}
++ string PresetPath(string s){if(s!=s.Trim()||s.Length==0||s.IndexOfAny(Path.GetInvalidFileNameChars())>=0||s.EndsWith("."))throw new Exception("套牌名含非法字符");return Path.Combine(PresetDir(),s+".tsv");}
++ void SaveCurrent(){if(selectedDeck==""||changingPreset)return;if(snapshotPending){BackupPreset(PresetPath(selectedDeck));snapshotPending=false;}var lines=new List<string>{"V2\t"+selectedDeck+"\t"+(int)limit.Value};foreach(var pair in draft.OrderBy(x=>x.Key,StringComparer.Ordinal))lines.Add(pair.Key+"\t"+pair.Value);Atomic(PresetPath(selectedDeck),string.Join("\n",lines)+"\n");}
++ void BackupPreset(string path){if(!File.Exists(path))return;string archive=Path.Combine(PresetDir(),"历史备份");Directory.CreateDirectory(archive);File.Copy(path,Path.Combine(archive,Path.GetFileNameWithoutExtension(path)+"."+DateTime.Now.ToString("yyyyMMdd-HHmmssfff")+"."+Guid.NewGuid().ToString("N").Substring(0,4)+".tsv"));}
++ void RenamePreset(){if(selectedDeck=="")return;string next=ValidName();if(next==selectedDeck)return;string oldPath=PresetPath(selectedDeck),newPath=PresetPath(next);if(File.Exists(newPath)||Directory.GetFiles(PresetDir(),"*.tsv").Any(p=>string.Equals(Path.GetFileNameWithoutExtension(p),next,StringComparison.OrdinalIgnoreCase)))throw new Exception("同名套牌已存在，请换个名字");bool active=String.Equals(ActiveDeck(),selectedDeck,StringComparison.OrdinalIgnoreCase),opponent=String.Equals(OpponentTitle(),selectedDeck,StringComparison.OrdinalIgnoreCase);
++  if(File.Exists(oldPath)){
++   string ownBefore=active?File.ReadAllText(DeckFile(),Encoding.UTF8):null;
++   string opponentBefore=opponent?File.ReadAllText(OpponentFile(),Encoding.UTF8):null;
++   BackupPreset(oldPath);File.Move(oldPath,newPath);
++   try{
++    foreach(string path in new[]{active?DeckFile():null,opponent?OpponentFile():null})if(path!=null){var lines=File.ReadAllLines(path,Encoding.UTF8);var h=lines[0].Split('\t');h[1]=next;lines[0]=String.Join("\t",h);Atomic(path,String.Join("\n",lines)+"\n");}
++    ReadStatus();
++   }catch{
++    try{if(active)Atomic(DeckFile(),ownBefore);if(opponent)Atomic(OpponentFile(),opponentBefore);}
++    finally{File.Move(newPath,oldPath);}
++    throw;
++   }
++  }
++  selectedDeck=next;snapshotPending=false;SaveCurrent();RefreshPresets();changingPreset=true;preset.SelectedItem=next;changingPreset=false;RememberPreset(next);Report("套牌已改名为「"+next+"」");}
++ public void RefreshChoices(){RefreshPresets();}
++ void RefreshPresets(){string selected=selectedDeck;changingPreset=true;try{preset.Items.Clear();if(Directory.Exists(PresetDir()))foreach(string path in Directory.GetFiles(PresetDir(),"*.tsv").OrderBy(f=>Path.GetFileNameWithoutExtension(f)=="宝藏1.0"?0:1).ThenBy(Path.GetFileName,StringComparer.OrdinalIgnoreCase))preset.Items.Add(Path.GetFileNameWithoutExtension(path));if(selected!=""&&preset.Items.Contains(selected))preset.SelectedItem=selected;else preset.SelectedIndex=-1;}finally{changingPreset=false;}UpdateDeckButtons();}
++ string LastPreset(){string path=Path.Combine(folder,"last-preset.txt");return File.Exists(path)?File.ReadAllText(path,Encoding.UTF8).Trim():"";}
++ void RememberPreset(string selected){Atomic(Path.Combine(folder,"last-preset.txt"),selected+"\n");}
++ void LoadPreset(){if(preset.SelectedItem==null)return;string selected=(string)preset.SelectedItem;string path=PresetPath(selected);changingPreset=true;try{LoadLines(File.ReadAllLines(path,Encoding.UTF8));selectedDeck=selected;name.Text=selected;snapshotPending=true;}catch{preset.SelectedIndex=preset.Items.IndexOf(selectedDeck);throw;}finally{changingPreset=false;}RememberPreset(selected);UpdateDeckButtons();Report("已打开「"+selected+"」。编辑自动保存，需点「启用自组牌」才在下局生效");}
++
++ void LoadLines(string[] lines){if(lines.Length<1)throw new Exception("套牌内容为空");var h=lines[0].Split('\t');if(h.Length!=3||h[0]!="V2")throw new Exception("套牌格式不正确");int max;if(!int.TryParse(h[2],out max)||max<5||max>99||h[1].Trim().Length<1||h[1].Length>50)throw new Exception("套牌名称或上限不正确");var parsed=new Dictionary<string,int>(StringComparer.Ordinal);foreach(var line in lines.Skip(1)){var row=line.Split('\t');int count;CardInfo c=row.Length>0?Lookup(row[0]):null;if(row.Length!=2||c==null||c.Status=="图鉴"||!int.TryParse(row[1],out count)||count<1||count>99||parsed.ContainsKey(row[0]))throw new Exception("套牌中有无效卡牌或数量");parsed.Add(row[0],count);}draft.Clear();foreach(var p in parsed)draft[p.Key]=p.Value;name.Text=h[1];limit.Value=max;RenderDeck();}
++}
++
+
+diff --git a/src/workshop/panel/DeckRemoval.cs b/src/workshop/panel/DeckRemoval.cs
+new file mode 100644
+--- /dev/null
++++ b/src/workshop/panel/DeckRemoval.cs
+@@ -0,0 +1,130 @@
++using System;
++using System.IO;
++using System.Text;
++using System.Linq;
++using System.Drawing;
++using System.Windows.Forms;
++
++public sealed partial class DeckPage {
++ Button erase, undo, copyButton, useButton, opponentButton;
++ string TrashDir(){return Path.Combine(PresetDir(),"已删除套牌");}
++ string LastRemoved(){
++  string dir=TrashDir();
++  return !Directory.Exists(dir)?null:Directory.GetFiles(dir,"*.tsv",SearchOption.TopDirectoryOnly)
++   .OrderByDescending(p=>Path.GetFileName(p),StringComparer.Ordinal).FirstOrDefault();
++ }
++ static string DeckTitle(string first){
++  var p=(first??"").Split('\t');
++  return p.Length==3&&p[0]=="V2"?p[1]:"";
++ }
++ string ActiveDeck(){
++  return File.Exists(DeckFile())?DeckTitle(File.ReadLines(DeckFile(),Encoding.UTF8).FirstOrDefault()):"";
++ }
++ void SetupDeckButtons(Panel bottom,FlowLayoutPanel actions,FlowLayoutPanel chooser){
++  erase=Button("删除当前套牌",RequestDelete,105);
++  erase.ForeColor=Color.FromArgb(255,158,149);
++  erase.FlatAppearance.BorderColor=Color.FromArgb(119,75,80);
++  erase.FlatAppearance.MouseOverBackColor=Color.FromArgb(77,45,52);
++  actions.Controls.Add(erase);
++  undo=Button("撤销删除",UndoDelete,87);
++  undo.ForeColor=Accent;undo.FlatAppearance.BorderSize=0;undo.Height=29;undo.Visible=false;
++  bottom.Controls.Add(undo);
++  Action fit=()=>{
++   int w=bottom.ClientSize.Width;
++   preset.Width=Math.Max(140,w-186);
++   erase.Margin=new Padding(Math.Max(4,w-342),0,0,0);
++   undo.SetBounds(w-91, bottom.Height-34,88,29);
++  };
++  bottom.SizeChanged+=(s,e)=>fit();fit();
++  undo.BringToFront();
++  UpdateDeckButtons();
++ }
++ void UpdateDeckButtons(){
++  if(erase==null)return;
++  bool any=selectedDeck!=""&&preset.SelectedIndex>=0;
++  name.Enabled=limit.Enabled=copyButton.Enabled=useButton.Enabled=opponentButton.Enabled=erase.Enabled=any;
++  undo.Visible=LastRemoved()!=null;
++  intro.Text=any?"仅标准、狂野人机生效，对手职业不变。":"先新建套牌，仅标准、狂野人机生效。";
++ }
++ void ClearSelection(){
++  changingPreset=true;
++  try{selectedDeck="";snapshotPending=false;draft.Clear();name.Clear();limit.Value=30;preset.SelectedIndex=-1;RenderDeck();}
++  finally{changingPreset=false;}
++  UpdateDeckButtons();
++ }
++ public void OpenNamed(string title){
++  RefreshPresets();
++  int index=preset.Items.IndexOf(title);
++  if(index<0)throw new Exception("套牌已移走，请重新选择。");
++  if(index!=preset.SelectedIndex)preset.SelectedIndex=index;
++  else LoadPreset();
++ }
++ Form DeleteDialog(string title,bool active){
++  var pop=new Form{Text="删除当前套牌",FormBorderStyle=FormBorderStyle.FixedDialog,StartPosition=FormStartPosition.CenterParent,
++   MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false,ShowIcon=false,BackColor=Card,ForeColor=Ink,
++   ClientSize=new Size(428,223),AutoScaleMode=AutoScaleMode.None,Font=Font};
++  var header=TextLabel("确定删除这套牌吗？",12,Ink);header.Font=new Font("Microsoft YaHei UI",12,FontStyle.Bold);
++  header.Location=new Point(21,18);pop.Controls.Add(header);
++  var identity=TextLabel("「"+title+"」  ·  "+Total()+" 张",10,Gold);
++  identity.AutoSize=false;identity.SetBounds(20,51,389,48);pop.Controls.Add(identity);
++  bool opponent=String.Equals(OpponentTitle(),title,StringComparison.OrdinalIgnoreCase);
++  var help=TextLabel((active||opponent?"这套牌已启用于"+(active?"我方":"")+(active&&opponent?"和":"")+(opponent?"对手":"")+"。删除后对应方恢复默认套牌。":"其他套牌和下一局的出战设置保持不变。")+
++   "\r\n已开始的对局不受影响。删除后可点「撤销删除」。",9,Muted);
++  help.AutoSize=false;help.SetBounds(23,104,390,48);pop.Controls.Add(help);
++  var cancel=new Button{Text="取消",DialogResult=DialogResult.Cancel,FlatStyle=FlatStyle.Flat,BackColor=Bg,ForeColor=Ink,TabIndex=0};
++  cancel.SetBounds(192,166,92,35);cancel.FlatAppearance.BorderColor=Color.FromArgb(64,86,104);
++  var yes=new Button{Text="确认删除",DialogResult=DialogResult.Yes,FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(248,147,137),ForeColor=Bg,TabIndex=1};
++  yes.SetBounds(296,166,108,35);yes.FlatAppearance.BorderSize=0;
++  pop.Controls.Add(cancel);pop.Controls.Add(yes);pop.CancelButton=cancel;pop.AcceptButton=cancel;pop.ActiveControl=cancel;
++  return pop;
++ }
++ void RequestDelete(){
++  string title=selectedDeck;if(title=="")return;
++  bool active=String.Equals(ActiveDeck(),title,StringComparison.OrdinalIgnoreCase);
++  using(var pop=DeleteDialog(title,active)){
++   if(pop.ShowDialog(FindForm())!=DialogResult.Yes)return;
++  }
++  DeletePreset(title,active);
++ }
++ void DeletePreset(string title,bool active){
++  if(title==""||title!=selectedDeck||!Equals(preset.SelectedItem,title))throw new Exception("选中的套牌发生了变化，请重新确认。");
++  string src=PresetPath(title);
++  if(!File.Exists(src))throw new Exception("找不到这套牌，请重新打开自由组牌。");
++  if(active!=String.Equals(ActiveDeck(),title,StringComparison.OrdinalIgnoreCase))throw new Exception("出战设置已改变，请重新确认。");
++  bool opponent=String.Equals(OpponentTitle(),title,StringComparison.OrdinalIgnoreCase);
++  int index=preset.SelectedIndex;
++  string originalOwn=active?File.ReadAllText(DeckFile(),Encoding.UTF8):null;
++  Directory.CreateDirectory(TrashDir());
++  string target=Path.Combine(TrashDir(),DateTime.UtcNow.ToString("yyyyMMddHHmmssfffffff")+"_"+Guid.NewGuid().ToString("N").Substring(0,6)+"_"+title+".tsv");
++  File.Move(src,target);
++  bool changedOwn=false;
++  try{if(active){Atomic(DeckFile(),"OFF\n");changedOwn=true;}if(opponent)Atomic(OpponentFile(),"OFF\n");}
++  catch{try{if(changedOwn)Atomic(DeckFile(),originalOwn);}finally{File.Move(target,src);}throw;}
++  ClearSelection();RefreshPresets();ReadStatus();
++  if(preset.Items.Count>0)preset.SelectedIndex=Math.Min(index,preset.Items.Count-1);
++  else RememberPreset("");
++  UpdateDeckButtons();
++  Report("已删除「"+title+"」"+(active||opponent?"，下局对应方恢复默认套牌。":"。")+"可点「撤销删除」找回。");
++ }
++ void UndoDelete(){
++  var path=LastRemoved();if(path==null){UpdateDeckButtons();return;}
++  var lines=File.ReadAllLines(path,Encoding.UTF8);
++  string origin=DeckTitle(lines.FirstOrDefault());
++  if(origin==""||origin.Length>50||!path.EndsWith("_"+origin+".tsv",StringComparison.Ordinal))throw new Exception("这份已删除套牌格式有误，原文件已保留。");
++  string title=origin;
++  for(int i=1;File.Exists(PresetPath(title));i++){
++   string suffix="（恢复"+(i==1?"":i.ToString())+"）";
++   title=origin.Substring(0,Math.Min(origin.Length,50-suffix.Length))+suffix;
++  }
++  string dest=PresetPath(title);
++  if(title==origin)File.Move(path,dest);
++  else{
++   var h=lines[0].Split('\t');h[1]=title;lines[0]=String.Join("\t",h);
++   using(var stream=new FileStream(dest,FileMode.CreateNew,FileAccess.Write,FileShare.None))
++   using(var writer=new StreamWriter(stream,new UTF8Encoding(false)))foreach(string line in lines)writer.WriteLine(line);
++   File.Delete(path);
++  }
++  OpenNamed(title);UpdateDeckButtons();
++  Report("已找回「"+title+"」。出战设置未改变。");
++ }
++}
+
+diff --git a/src/workshop/panel/HeroPowers.cs b/src/workshop/panel/HeroPowers.cs
+new file mode 100644
+--- /dev/null
++++ b/src/workshop/panel/HeroPowers.cs
+@@ -0,0 +1,113 @@
++using System;
++using System.Collections.Generic;
++using System.Drawing;
++using System.IO;
++using System.Linq;
++using System.Text;
++using System.Windows.Forms;
++
++partial class Studio {
++ readonly List<string[]> powerRows=new List<string[]>();
++ DateTime powerStamp=DateTime.MinValue;
++ ListView powerList;
++ TextBox powerQuery;
++ ComboBox powerGroup,powerStatus;
++ Label powerTotal,powerCurrent,powerName,powerDetail,powerNote;
++ Chip powerApply,powerUndo;
++
++ ComboBox PowerFilter(Panel parent,int x,int w,params string[] labels){
++  var c=new ComboBox{Bounds=new Rectangle(x,17,w,30),DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,BackColor=bg,ForeColor=white};
++  c.Items.AddRange(labels);c.SelectedIndex=0;parent.Controls.Add(c);
++  c.SelectedIndexChanged+=(s,e)=>FilterPowers();
++  return c;
++ }
++ void BuildHeroPowers(){
++  var p=pages[7];
++  var box=Box(p,0,0,p.Width,p.Height,tile);box.Anchor=(AnchorStyles)15;
++  L(box,"搜索",16,12,45,34,10,dim,true);
++  powerQuery=new TextBox{Bounds=new Rectangle(63,16,222,30),BackColor=bg,ForeColor=white,BorderStyle=BorderStyle.FixedSingle,Font=F(11)};
++  box.Controls.Add(powerQuery);tips.SetToolTip(powerQuery,"输入技能名称、效果或编号");
++  powerGroup=PowerFilter(box,297,138,"全部来源","冒险首领","冒险专属","特殊模式","其他英雄技能");
++  powerStatus=PowerFilter(box,447,112,"可替换","全部技能","仅图鉴");
++  powerTotal=L(box,"",box.Width-189,12,175,34,9,dim);powerTotal.TextAlign=ContentAlignment.MiddleRight;
++  powerTotal.Anchor=AnchorStyles.Top|AnchorStyles.Right;
++  powerList=Table(box,"技能名称","171","费用","56","来源","119","效果","263","编号","140");
++  powerList.SetBounds(14,58,box.Width-28,box.Height-221);powerList.Anchor=(AnchorStyles)15;
++  Action fit=()=>{if(!powerList.Disposing&&powerList.Columns.Count>3)powerList.Columns[3].Width=Math.Max(155,powerList.ClientSize.Width-514);};
++  powerList.Resize+=(s,e)=>fit();fit();
++  var bottom=Box(box,0,box.Height-156,box.Width,156,rail);
++  bottom.Anchor=AnchorStyles.Bottom|AnchorStyles.Left|AnchorStyles.Right;
++  powerName=L(bottom,"",16,7,bottom.Width-32,27,11,mint,true);
++  powerDetail=L(bottom,"",16,35,bottom.Width-32,44,9.5f,white);
++  powerNote=L(bottom,"",16,79,bottom.Width-32,24,9,dim);
++  powerCurrent=L(bottom,"",16,109,bottom.Width-325,35,10,white,true);
++  foreach(var label in new[]{powerName,powerDetail,powerNote,powerCurrent}){
++   label.Anchor=AnchorStyles.Left|AnchorStyles.Top|AnchorStyles.Right;label.UseMnemonic=false;
++  }
++  powerUndo=Act(bottom,"还原本局技能",bottom.Width-292,109,130,()=>Send("heroPower",0,0,"-"));
++  powerApply=Act(bottom,"替换技能",bottom.Width-150,109,134,()=>{
++   var r=PickedPower();if(r==null||r[5]!="")throw new Exception("请先选一项可用技能。");
++   Send("heroPower",0,0,r[0]);
++  },true);
++  powerUndo.Anchor=powerApply.Anchor=AnchorStyles.Top|AnchorStyles.Right;
++  powerQuery.TextChanged+=(s,e)=>FilterPowers();
++  powerList.SelectedIndexChanged+=(s,e)=>ShowPower();
++  powerList.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter&&powerApply.Enabled){e.SuppressKeyPress=true;powerApply.PerformClick();}};
++ }
++ void LoadPowers(){
++  string path=Path.Combine(folder,"powers.tsv");
++  var stamp=File.GetLastWriteTimeUtc(path);
++  if(stamp==powerStamp)return;
++  var next=new List<string[]>();
++  var seen=new HashSet<string>(StringComparer.Ordinal);
++  if(File.Exists(path))foreach(string line in File.ReadLines(path,Encoding.UTF8)){
++   string[] r=line.Split('\t');
++   if(r.Length==6 && r[0]!="" && r[0]!="-" && seen.Add(r[0]))next.Add(r);
++  }
++  powerRows.Clear();powerRows.AddRange(next);powerStamp=stamp;
++  FilterPowers();
++ }
++ string[] PickedPower(){return powerList.SelectedItems.Count==1?(string[])powerList.SelectedItems[0].Tag:null;}
++ void FilterPowers(){
++  string q=powerQuery.Text.Trim();
++  var selected=PickedPower();
++  var seen=new List<ListViewItem>();ListViewItem keep=null;
++  int usable=0;
++  foreach(var r in powerRows){
++   if(powerGroup.SelectedIndex>0&&r[3]!=powerGroup.Text)continue;
++   if(powerStatus.SelectedIndex==0&&r[5]!=""||powerStatus.SelectedIndex==2&&r[5]=="")continue;
++   if(q!=""&&!r.Take(4).Any(t=>t.IndexOf(q,StringComparison.OrdinalIgnoreCase)>=0))continue;
++   var item=new ListViewItem(new[]{r[1],r[4],r[3],r[2],r[0]}){Tag=r,ToolTipText=r[1]+"   "+r[0]+"\n"+r[2]+(r[5]==""?"":"\n"+r[5])};
++   if(r[5]!="")item.ForeColor=dim;else usable++;
++   if(selected!=null&&selected[0]==r[0])keep=item;
++   seen.Add(item);
++  }
++  powerList.BeginUpdate();
++  try{
++   powerList.Items.Clear();powerList.Items.AddRange(seen.ToArray());
++   if(keep!=null){keep.Selected=true;keep.EnsureVisible();}
++  }finally{powerList.EndUpdate();}
++  powerTotal.Text=usable+" 可替换  /  "+seen.Count+" 项";
++  ShowPower();
++ }
++ void ShowPower(){
++  var item=PickedPower();
++  powerName.Text=item==null?(powerRows.Count==0?"等待游戏同步英雄技能":powerList.Items.Count==0?"没有符合条件的技能":"选择一项英雄技能"):item[1]+"   ·   "+item[4]+" 费   ·   "+item[3]+"   ·   "+item[0];
++  powerDetail.Text=item==null?(powerRows.Count==0?"首次使用请进入一场对局，目录同步后可以离线浏览。":"可搜索名称、效果或编号。基础英雄技能已隐藏。"):item[2];
++  tips.SetToolTip(powerDetail,powerDetail.Text);
++  bool blocked=item!=null&&item[5]!="";
++  powerNote.Text=blocked?"仅供查看  ·  "+item[5]:"只替换本局主技能。部分首领技能需要特定随从、牌库或关卡条件。";
++  powerNote.ForeColor=blocked?gold:dim;
++  tips.SetToolTip(powerNote,powerNote.Text);
++  PowerButtons();
++ }
++ void PowerButtons(){
++  var r=players[side];bool linked=online&&r!=null&&r.Length>=23;
++  bool can=linked&&ready&&pending=="";
++  var item=PickedPower();
++  powerCurrent.Text=SideName()+"当前技能  ·  "+(linked?r[21]:"等待对局");
++  powerApply.Text="替换"+SideName()+"技能";
++  powerApply.Enabled=can&&item!=null&&item[5]==""&&item[0]!=r[20];
++  powerUndo.Enabled=can&&r[22]=="1";
++ }
++}
+
+diff --git a/src/workshop/panel/Specials.cs b/src/workshop/panel/Specials.cs
+new file mode 100644
+--- /dev/null
++++ b/src/workshop/panel/Specials.cs
+@@ -0,0 +1,24 @@
++using System;
++using System.Linq;
++using System.Collections.Generic;
++
++// Shared presentation for supported non-collectible cards in this build.
++// Never adds an ID absent from the game's current generated catalog.
++internal static class Specials {
++ static readonly Dictionary<string,string[]> extras=ModifierTreasureList.Extras;
++ public static int Count {get{return extras.Count+ModifierTreasureList.Native.Count;}}
++ public static bool Visible(string id,string group,string state){return ModifierTreasureList.Visible(id,group,state);}
++ public static void Decorate(string[] row){
++  string[] item;
++  if(row.Length<10||row[8]!="可用"||!extras.TryGetValue(row[0],out item))return;
++  row[6]=item[1]; if(item[3].Length!=0)row[7]=item[3]; if(item[4].Length!=0)row[4]=item[4];
++ }
++ public static bool Series(string id,out string name){
++  string[] row;if(extras.TryGetValue(id,out row)){name=row[2];return true;}name=null;return false;
++ }
++ public static int Order(string id){
++  string[] row;if(!extras.TryGetValue(id,out row))return 25;
++  return Int32.Parse(row[5]);
++ }
++
++}
+
+diff --git a/src/workshop/panel/StoryBook.cs b/src/workshop/panel/StoryBook.cs
+new file mode 100644
+--- /dev/null
++++ b/src/workshop/panel/StoryBook.cs
+@@ -0,0 +1,91 @@
++using System;
++using System.Linq;
++using System.Collections.Generic;
++using System.IO;
++using System.Text;
++
++// Shared by the offline workshop and the game plugin. All IDs come from the installed catalog.
++public sealed class WorkshopEvent {
++ public readonly string Key,Title,Rule,Hint,Cards,Board;
++ public readonly int Health,Mana;
++ public bool Trial {get{return Key=="C1"||Key=="C2"||Key=="C3"||Key=="C4";}}
++ public bool Boss {get{return Trial||Key.StartsWith("A",StringComparison.Ordinal);}}
++ public WorkshopEvent(string key,string title,string desc,string hint,int health=0,int mana=0,string board="",string cards=""){
++  Key=key;Title=title;Rule=desc;Hint=hint;Health=health;Mana=mana;Board=board;Cards=cards;
++ }
++ public static readonly WorkshopEvent[] All={
++ new WorkshopEvent("A1","落潮鱼市","一群鱼人趁夜搬空了码头。对手有 26 点生命，开场有两只鱼人宝宝，带着一整套鱼人。","趁鱼人领军上场前清掉小鱼。低费群伤最好留一张。",26,0,"LOEA10_3 LOEA10_3","EX1_509:4 EX1_508:3 EX1_506:4 EX1_507:3 UNG_073:4 EX1_103:3 CS2_168:3 CS2_046:2 TSC_034:2 LOEA10_3:2"),
++ new WorkshopEvent("A2","齿轮仓库","工厂看守有 30 点生命，开场带机械跃迁者和机械袋鼠。让它运转起来，机械会越铺越多。","先拆掉减费的跃迁者。对面有机械雏龙，沉默留给它。",30,0,"GVG_006 BOT_445","GVG_006:4 BOT_445:4 BOT_218:3 BOT_066:3 GVG_076:2 BOT_283:4 BOT_020:3 BOT_021:3 BOT_039:2 CS2_029:2"),
++ new WorkshopEvent("A3","青玉古道","守门人有 35 点生命，提前多一颗法力水晶。青玉会从小到大一路长，开场守着青玉游荡者。","别被小青玉拖住节奏，给最后一波大怪留一次群解。",35,1,"CFM_691","CFM_691:4 CFM_690:3 CFM_707:4 CFM_715:4 CFM_343:4 CFM_312:3 CFM_902:3 CFM_713:3 CFM_717:2"),
++ new WorkshopEvent("A4","冰封钟楼","钟楼主人有 38 点生命和一堵便携冰墙。对方会冻结场面、拖延回合，再用直伤法术收尾。","沉默能处理冰墙。尽量别把所有随从一次铺满，以防冰爆冲击。",38,1,"LOOTA_826","UNG_205:4 CS2_024:4 CS2_031:3 CS2_026:3 CS2_028:3 CS2_029:4 WC_041:2 AV_255:3 EX1_289:2 EX1_284:2"),
++ new WorkshopEvent("A5","黑火药快递","邮差有 40 点生命，自带一台发条地精。他会往你牌库里寄炸弹，也会用寒光智者帮你签收。","留拆武器的牌给圣剑扳手。小牌库更容易抽到炸弹，当心一口气过牌。",40,1,"DAL_060","DAL_060:5 DAL_063:4 DAL_064:2 YOD_024:3 EX1_050:3 EX1_606:3 FP1_012:3 GVG_076:2 BT_117:2 CS2_029:3"),
++ new WorkshopEvent("A6","不灭蜡像馆","馆长有 45 点生命，开局两只蜡油暴怒者。亡语、复活和食肉魔块会让你一遍遍面对同一批随从。","变形、沉默和偷取比硬解更合算。自己也可以带一套无限站场。",45,1,"LOOTA_840 LOOTA_840","LOOTA_840:5 FP1_012:4 LOOT_161:2 BRM_017:4 BOT_508:2 SW_068:2 BOT_066:3 RLK_900:3 FP1_002:3 CS1_112:2"),
++ new WorkshopEvent("A7","收税人的铁壁","铸甲师有 50 点生命，开局有针岩图腾和一名货物保镖。拖到后期，要同时应付高额护甲和持续伤害。","先打掉能抽牌的图腾。别光顾着解场，莫格莱尼的战吼会一直生效。",50,2,"DEEP_008 SW_030","DEEP_008:3 SW_030:3 WORK_023:3 RLK_657:4 EX1_606:4 BAR_535:3 CORE_RLK_706:2 SW_068:2 EX1_400:2 EX1_410:2 EX1_407:2"),
++ new WorkshopEvent("A8","龙王的最后一宴","龙王有 60 点生命、额外三颗起始水晶，外加两位龙眠教官。它会用巨龙站场，暴龙王负责突袭英雄。","龙息药水很难碰到巨龙。试试不看身材的清场，或用四骑士跳过这条血线。",60,3,"AT_116 AT_116","AT_116:2 AT_017:4 BRM_034:4 EX1_284:4 ICC_027:3 CFM_662:3 DRG_320:2 EX1_543:3 EX1_572:2 DRG_063:3"),
++ new WorkshopEvent("B1","另一个我","对手在开局复制你的主牌和备选牌。双方各自洗牌，英雄和技能照旧。","组合技可能只有你会用。要跟电脑公平对拼，试试把整套牌都换成蹦蹦兔。"),
++ new WorkshopEvent("B2","十费开席","双方第一回合就有十颗水晶，套牌和其他规则照旧。","带上高费龙也别忘了带解场，对方同样能先手拍大哥。",0,9),
++ new WorkshopEvent("B3","十二血决斗","双方的起始生命变成 12 点，原牌库不变。","快攻、治疗和护甲都有用，起手最好有能在头两回合做事的牌。",12),
++ new WorkshopEvent("B4","兔子碰碰车","双方改用相同的蹦蹦兔套牌，带回手、过牌和少量解场。两边都先站一只兔子。","起手优先找兔子。把便宜的回手留给打出过战吼的兔子。",30,0,"BOT_283","BOT_283:12 EX1_144:4 EX1_049:3 CS2_023:3 EX1_096:3 CS2_022:2 CS2_029:3"),
++ new WorkshopEvent("B5","野猪赛跑","双方各有三只艾尔文野猪在场，使用相同的养猪套牌。先让自己的十只野猪阵亡，就能挥出符文剑。","旋风斩会帮对手一起计数。留一张手牌，等对面主动交换后再抢跑。",30,0,"SW_075 SW_075 SW_075","SW_075:14 EX1_400:4 TRL_566:3 BRM_017:3 CS2_023:3 LOOT_017:3"),
++ new WorkshopEvent("B6","冰与火的赌局","双方使用相同的冰火法术牌库，起始生命 24 点。每边都有一堵便携冰墙。","冻结英雄再接冰枪。墙不倒也能用法术打脸，别只盯着随从。",24,0,"LOOTA_826","CS2_024:6 CS2_031:5 CS2_029:4 EX1_289:3 CS2_023:4 UNG_205:4 CS2_022:2 EX1_279:2"),
++ new WorkshopEvent("B7","传说大集市","从预选的传说随从中随机抽取 15 种，每种两张。双方使用同一份随机牌表，首回合都有 5 费。","双方洗牌顺序不同。记住对面打过的牌，你的牌库里也有。",35,4,"","EX1_116 EX1_572 EX1_543 EX1_012 FP1_030 CFM_902 EX1_559 CFM_637 CFM_807 EX1_350 EX1_561 DRG_320 CORE_RLK_706 EX1_298 EX1_558 EX1_563 EX1_110 EX1_414 EX1_016 EX1_062 EX1_249 EX1_573"),
++ new WorkshopEvent("B8","亡语连环车祸","双方开局各一只自爆绵羊和两只机械袋鼠，套牌照旧。先动绵羊的一方可能引爆全场。","可以往场上加自己的亡语，也能先沉默绵羊，再用便宜的随从抢节奏。",0,0,"GVG_076 BOT_445 BOT_445"),
++ new WorkshopEvent("A9","矿井里的引线","矿工有 28 点生命。两枚海军水雷已经埋在洞口，树篱迷宫还会引爆亡语。","先沉默再清场。能用终身刑罚移走水雷，就不会受那 4 点伤害。",28,0,"TSC_001 TSC_001","TSC_001:5 REV_333:3 FP1_012:3 GVG_076:3 BAR_533:3 TSC_938:4 AV_309:3 EX1_096:3 LOOT_017:3"),
++ new WorkshopEvent("A10","地底兽栏","驯兽师有 32 点生命，带着一匹恐狼和老鼠窝。后排有整群野兽等着冲锋。","先杀恐狼，别让老鼠落地就涨攻。留一张群伤应付狮子和鼠群。",32,0,"EX1_162 SW_455","SW_455:5 EX1_162:3 DS1_178:3 EX1_534:3 EX1_538:3 NEW1_019:3 WW_806:3 BAR_533:3 TSC_938:4"),
++ new WorkshopEvent("A11","玻璃教堂","守钟人有 36 点生命。两名正义保护者堵门，后续有白银之手新兵、军需官和风怒。","尽早破盾，预留群解。站在战场军官旁边的随从能再打一次。",36,1,"ICC_038 ICC_038","ICC_038:4 GVG_061:4 GVG_060:3 OG_222:3 CS2_092:3 SW_063:2 EX1_382:3 TSC_938:3 EX1_349:2 EX1_384:3"),
++ new WorkshopEvent("A12","青玉金库","掌柜有 40 点生命，开场一对青玉游荡者。金库越打越厚，最后一批青玉还带嘲讽。","先争场面。有变形或沉默时，给游荡者和艾雅留一张，少养一次青玉。",40,1,"CFM_691 CFM_691","CFM_691:3 CFM_690:4 CFM_715:3 CFM_717:3 CFM_713:3 CFM_707:3 CFM_902:4 CFM_343:3 CFM_312:2 CFM_602:2"),
++ new WorkshopEvent("A13","结冰的岔路","冰河渡者有 42 点生命，水元素看守桥头。冻住的随从还会被冰霜法术和冰枪追击。","用战吼和亡语绕过冻结。场上别铺得太满，给能立刻打伤害的随从留位置。",42,1,"CS2_033","AV_260:4 AV_266:3 AV_102:3 CS2_024:4 CS2_031:4 CS2_026:2 CS2_033:3 CS2_028:2 AV_101:2 EX1_289:3"),
++ new WorkshopEvent("A14","沉船图书馆","馆员有 46 点生命，一只自私的扇贝镇守入口。他会强塞牌、烧牌，也会掏空自己的书架。","扇贝死后你要抽两张。控制手牌数量，别等最后一张关键牌被烧掉。",46,1,"TSC_935","TSC_935:4 EX1_050:5 FP1_029:3 BAR_913:2 EX1_161:3 LOE_077:2 FP1_012:3 EX1_606:3 EX1_144:2 ICC_091:3"),
++ new WorkshopEvent("A15","熔炉的心跳","炉主有 50 点生命，开场带两名货物保镖。积存的护甲能喂给盾牌猛击，奥丁登场后还能变成攻击。","用破甲骑士把高额护甲清掉。冻住英雄，能挡一回合的奥丁爆发。",50,2,"SW_030 SW_030","TTN_811:3 BAR_535:4 SW_068:3 RLK_657:3 EX1_410:3 EX1_606:4 SW_094:3 WORK_023:3 DEEP_008:2 EX1_407:2"),
++ new WorkshopEvent("A16","引爆整座山","矿主有 58 点生命，铜须和淘金客已经就位。爆破工头和圣剑扳手会往你的牌库里埋炸药。","优先处理铜须。炸药连场面也会拆，别留单独一只大随从撑场。",58,2,"LOE_077 WW_391","WW_372:4 DAL_063:3 DAL_060:4 DAL_064:3 EX1_050:3 LOE_077:2 EX1_606:3 TSC_938:3 EX1_410:2 SW_068:3"),
++ new WorkshopEvent("A17","逆流的钟楼","钟表匠有 32 点生命，开局带一名巫师学徒。每张小法术都有机会成为火妖的弹药。","先解学徒和火妖。铺一些小随从能分摊奥术飞弹。",32,1,"EX1_608","EX1_608:3 BRM_002:4 EX1_277:5 CS2_024:4 CS2_029:4 CS2_023:4 UNG_205:3 EX1_559:3"),
++ new WorkshopEvent("A18","双面交易所","商人有 35 点生命，开局两名农夫。廉价的自伤随从抢节奏，熔核巨人等着低费登场。","先解农夫断掉补给。压低对面血线前，留好处理巨人的手段。",35,1,"SW_319 SW_319","SW_319:3 EX1_319:4 BAR_745:4 BAR_027:3 EX1_620:4 EX1_308:4 AV_309:3 CS2_062:2 LOOT_017:3"),
++ new WorkshopEvent("A19","棺中木偶戏","操偶师有 38 点生命，开局一个空灵召唤者。小鬼退场后，恶魔可能直接从手里钻出来。","优先沉默空灵。多留一次硬解给玛尔加尼斯，别把法术都交在小鬼身上。",38,1,"FP1_022","FP1_022:5 LOOT_368:4 GVG_021:3 EX1_310:3 AV_309:3 LOOT_017:3 BRM_005:3 EX1_312:2 LOOT_161:2 TSC_938:2"),
++ new WorkshopEvent("A20","失窃的日历","盗时者有 42 点生命，带着两名亡灵药剂师。持续封法和复活会把你的斩杀回合往后拖。","别把所有解场都压在法术上。对方有多张洛欧塞布，战吼和武器更可靠。",42,1,"CFM_120 CFM_120","FP1_030:5 EX1_144:3 BRM_017:3 FP1_012:4 EX1_016:3 CS1_112:3 TSC_938:4 EX1_096:3 REV_251:2"),
++ new WorkshopEvent("A21","最后的列车","列车长有 45 点生命，开局有一名针岩图腾和一只自爆绵羊。站场越多，越要提防清场和复活。","尽早处理图腾，等绵羊炸完再铺。留一张沉默防止亡语连锁。",45,2,"DEEP_008 GVG_076","GVG_076:4 EX1_097:3 TSC_001:5 TSC_938:3 EX1_400:3 REV_251:3 BRM_017:3 DEEP_008:3 BAR_309:3"),
++ new WorkshopEvent("A22","火山休眠期","火山守卫有 50 点生命，带一名索瑞森大帝。两种火焰领主会把回合结束变成最危险的时刻。","先断减费。铺小怪能分散炎魔的火球，但要注意迦顿男爵的全场伤害。",50,2,"BRM_028","EX1_298:4 EX1_249:3 KAR_076:3 UNG_955:2 CS2_029:4 BAR_533:3 AV_309:3 TSC_938:3 EX1_606:3 BRM_028:2"),
++ new WorkshopEvent("A23","大墓园的返场券","守墓人有 54 点生命，开场两名淤泥喷射者。复活来的大型随从会让每一次清场都像第一轮。","留变形给克尔苏加德。提前清掉小随从，可以让对方的复活池更杂。",54,2,"FP1_012 FP1_012","BRM_017:5 ICC_213:3 ICC_235:3 FP1_013:3 EX1_016:3 FP1_012:3 EX1_534:3 CS1_112:3 EX1_407:2 REV_251:2"),
++ new WorkshopEvent("A24","黄昏收租人","最后的领主有 64 点生命，开场铜须与针岩图腾。莫格莱尼每次战吼都会给你再添一笔永久伤害。","先拆铜须，再尽快收尾。走疲劳路线会一直失血，试试无限甲或四骑士。",64,3,"LOE_077 DEEP_008","RLK_706:5 LOE_077:3 DEEP_008:3 FP1_012:4 RLK_657:3 EX1_606:3 CS1_112:2 SW_068:3 EX1_407:2 BRM_028:2"),
++ new WorkshopEvent("B9","海雷对对碰","双方各有两枚海军水雷，使用相同的亡语套牌。起始生命 24 点。","先触发自己的亡语，再考虑拆对手的。树篱迷宫能在水雷还活着时提前引爆。",24,0,"TSC_001 TSC_001","TSC_001:8 REV_333:4 BRM_017:4 LOOT_017:4 EX1_400:4 GVG_076:3 TSC_938:3"),
++ new WorkshopEvent("B10","都别看牌库","双方各有一只扇贝，使用相同的爆牌套牌。起始生命 35 点，首回合 4 费。","留意双方剩余的牌数。火焰祭坛会烧自己的牌，必要时用亡者之牌续命。",35,3,"TSC_935","TSC_935:5 EX1_050:6 EX1_144:4 BAR_913:4 EX1_161:4 FP1_029:3 ICC_091:4"),
++ new WorkshopEvent("B11","两座青玉城","双方使用青玉套牌，各从两个青玉游荡者起步，起始生命 40 点。","先让青玉成长，后面再复制护符。过早洗入会把过牌节奏拖慢。",40,1,"CFM_691 CFM_691","CFM_691:4 CFM_690:4 CFM_715:3 CFM_902:4 CFM_602:3 CFM_707:4 CFM_343:3 CFM_713:2 CS2_023:3"),
++ new WorkshopEvent("B12","明天再付钱","双方各有两位索瑞森大帝，使用原来的出战套牌。每回合结束时，存活的大帝分别为手牌减费。","留一点过牌，别急着把手里的便宜牌全打光。优先干掉对方的大帝，阻止他继续减费。",0,0,"BRM_028 BRM_028",""),
++ new WorkshopEvent("B13","铠甲擂台","双方使用奥丁护甲牌库，带一名货物保镖开局。首回合 6 费，起始生命 20 点。","把叠甲牌留到奥丁登场后更有威胁。破甲骑士要等到对方真有护甲再出。",20,5,"SW_030","TTN_811:4 SW_094:5 EX1_606:4 EX1_410:3 BAR_535:4 RLK_657:3 DRG_069:3 SW_068:2 DEEP_008:2"),
++ new WorkshopEvent("B14","双倍战吼日","双方各有铜须与一位正义保护者，第一回合 3 费，使用原来的出战套牌。","用强力战吼抢先手，别忘了对面也有铜须。先拆圣盾，再解决他。",0,2,"LOE_077 ICC_038",""),
++ new WorkshopEvent("B15","拆迁竞标","双方使用含多张爆破工头的同款牌库。首回合 8 费，起始生命 35 点。","先埋炸药再强迫对面抽。别一次交掉所有资源，炸药也会炸场面。",35,7,"","WW_372:6 EX1_050:5 LOE_077:3 EX1_144:3 BAR_533:4 TSC_938:3 EX1_606:3 CS2_023:3"),
++ new WorkshopEvent("B16","鼠王争霸","双方各有两个老鼠窝和一名飞刀杂耍者。起始生命 25 点，使用相同的野兽牌库。","飞刀优先。场上只有七个位置，别把两个老鼠窝同时引爆。",25,1,"SW_455 SW_455 NEW1_019","SW_455:4 NEW1_019:5 EX1_162:3 WW_806:4 DS1_178:3 BAR_533:3 EX1_538:3 SW_063:2 TSC_938:3"),
++ new WorkshopEvent("C1","序章 · 普通","用麦迪文对战玛克扎尔王子。双方各用客户端自带的 30 张序章套牌。","英雄技能可以抽三张牌，先给手牌留足空间。试战独立记录，无原版剧情和奖励。"),
++ new WorkshopEvent("C2","序章 · 英雄","用麦迪文挑战 60 点生命的玛克扎尔王子。你的套牌有 30 张，王子的套牌有 60 张。","防住渊狱火，再用法术伤害配合直伤。试战独立记录，无原版剧情和奖励。"),
++ new WorkshopEvent("C3","象棋 · 普通","双方国王各有 20 点生命，牌库各 30 张。白方可以发现一枚棋子，黑方能消灭最左边的敌方随从。","回合结束时棋子自动攻击。把主教放在受伤棋子中间，骑士可以主动攻击随从。"),
++ new WorkshopEvent("C4","象棋 · 英雄","双方牌库各 15 张。白方技能改为将一枚友方棋子向左移动一格，每次消耗 1 点法力。","调整站位，让高伤害棋子同时对准两个目标。试战独立记录，不提供原版剧情和奖励。")
++ };
++ public static WorkshopEvent Find(string id){return All.FirstOrDefault(x=>x.Key==id);}
++ public int Number {get{return int.Parse(Key.Substring(1));}}
++ public int Chapter {get{return Trial?3:(Number-1)/8;}}
++ public string BookName {get{return Trial?"卡拉赞试战":Boss?new[]{"港口旧案","山腹金库","黄昏之城"}[Chapter]:new[]{"经典乱斗","混战实验室"}[Chapter];}}
++ public WorkshopEvent After {get{return Trial||Number%8==0?null:Find(Key.Substring(0,1)+(Number+1));}}
++ static string ReadQueue(string folder){
++  var file=Path.Combine(folder,"challenge.next");
++  try{return File.Exists(file)&&new FileInfo(file).Length<=32?File.ReadAllText(file,Encoding.UTF8).Trim():"";}catch(IOException){return "";}
++ }
++ public static WorkshopEvent Next(string folder){
++  string line=ReadQueue(folder);return line.EndsWith("+",StringComparison.Ordinal)?Find(line.Substring(0,line.Length-1)):Find(line);
++ }
++ public bool InRoute(string folder){return !Trial&&ReadQueue(folder)==Key+"+";}
++ // A queued chapter survives a loss. A manual cancellation or replacement always takes precedence.
++ static void Save(string folder,string value,string expected){
++  var file=Path.Combine(folder,"challenge.next");
++  using(var guard=new FileStream(file+".lock",FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None,1,FileOptions.DeleteOnClose)){
++   if(expected!=null&&ReadQueue(folder)!=expected)return;
++   if(value==null){if(File.Exists(file))File.Delete(file);return;}
++   var tmp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
++   try{File.WriteAllText(tmp,value,new UTF8Encoding(false));if(File.Exists(file))File.Replace(tmp,file,null);else File.Move(tmp,file);}
++   finally{if(File.Exists(tmp))File.Delete(tmp);}
++  }
++ }
++ public static void Plan(string folder,WorkshopEvent e,bool chain){
++  Save(folder,e==null?null:e.Key+(chain&&e.Boss&&!e.Trial?"+":""),null);
++ }
++ public void ConsumeSingle(string folder){Save(folder,null,Key);}
++ public void Advance(string folder){if(Boss)Save(folder,After==null?null:After.Key+"+",Key+"+");}
++}
+
+diff --git a/src/workshop/panel/Studio.cs b/src/workshop/panel/Studio.cs
+new file mode 100644
+--- /dev/null
++++ b/src/workshop/panel/Studio.cs
+@@ -0,0 +1,851 @@
++using System;
++using System.Text;
++using System.IO;
++using System.Linq;
++using System.Collections.Generic;
++using System.Drawing;
++using System.Drawing.Drawing2D;
++using System.Windows.Forms;
++using System.Runtime.InteropServices;
++using System.Threading;
++[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
++[assembly: System.Reflection.AssemblyCompany("维泽煎熬")]
++
++partial class Studio:Form {
++ [DllImport("user32.dll")]static extern bool RegisterHotKey(IntPtr h,int id,uint mod,uint key);
++ [DllImport("user32.dll")]static extern bool UnregisterHotKey(IntPtr h,int id);
++ const int Key=0x5732;
++ public static Color C(string hex){return ColorTranslator.FromHtml("#"+hex);}
++ static Color bg=C("101823"),rail=C("141F2C"),tile=C("1B2838"),edge=C("2E4356"),white=C("EDF4F8"),dim=C("A2B5C8"),mint=C("55D7B3"),gold=C("F4C476"),coral=C("FFA08A"),violet=C("B4ABFF");
++ static Font F(float n,bool bold=false){return new Font("Microsoft YaHei UI",n,bold?FontStyle.Bold:FontStyle.Regular);}
++ static Label L(Control p,string text,int x,int y,int w,int h,float em,Color color,bool bold=false){
++  var l=new Label{Text=text,Location=new Point(x,y),Size=new Size(w,h),AutoEllipsis=true,TextAlign=ContentAlignment.MiddleLeft,ForeColor=color,Font=F(em,bold),BackColor=Color.Transparent};p.Controls.Add(l);return l;
++ }
++ static Panel Box(Control p,int x,int y,int w,int h,Color color){var b=new Panel{Bounds=new Rectangle(x,y,w,h),BackColor=color};p.Controls.Add(b);return b;}
++ static GraphicsPath Round(Rectangle r,int d){
++  var path=new GraphicsPath();path.AddArc(r.X,r.Y,d,d,180,90);path.AddArc(r.Right-d,r.Y,d,d,270,90);path.AddArc(r.Right-d,r.Bottom-d,d,d,0,90);path.AddArc(r.X,r.Bottom-d,d,d,90,90);path.CloseFigure();return path;
++ }
++ class Chip:Button{
++  public Color fill=tile,ink=white;public bool hot;public int icon=-1;
++  public Chip(){FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;TabStop=true;Cursor=Cursors.Hand;DoubleBuffered=true;Font=F(9.5f,true);}
++  protected override void OnMouseEnter(EventArgs e){hot=true;Invalidate();base.OnMouseEnter(e);}
++  protected override void OnMouseLeave(EventArgs e){hot=false;Invalidate();base.OnMouseLeave(e);}
++  protected override void OnPaint(PaintEventArgs e){
++   var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
++   g.Clear(Parent.BackColor);
++   var color=Enabled?ink:C("899DB0");
++   using(var path=Round(new Rectangle(0,0,Width-1,Height-1),13))
++   using(var br=new SolidBrush(!Enabled?C("253344"):hot?ControlPaint.Light(fill,.14f):fill))
++   using(var pen=new Pen(Focused&&ShowFocusCues?mint:Color.FromArgb(32,white))){g.FillPath(br,path);if(Focused&&ShowFocusCues||icon<0)g.DrawPath(pen,path);}
++   if(icon>=0)DrawIcon(g,icon,color,16,Height/2-9);
++   TextRenderer.DrawText(g,Text,Font,new Rectangle(icon>=0?42:0,0,Width-(icon>=0?42:0),Height),color,TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|(icon>=0?TextFormatFlags.Left:TextFormatFlags.HorizontalCenter));
++  }
++ }
++ static void DrawIcon(Graphics g,int i,Color c,int x,int y){
++  var st=g.Save();g.TranslateTransform(x,y);using(var p=new Pen(c,1.8f)){p.LineJoin=LineJoin.Round;
++   if(i==0){g.DrawEllipse(p,0,0,17,17);g.DrawLine(p,8,8,13,4);g.DrawArc(p,4,4,9,9,8,150);}
++   if(i==1){g.DrawRectangle(p,5,3,11,14);g.DrawLines(p,new[]{new Point(2,14),new Point(2,0),new Point(12,0)});g.DrawLine(p,8,8,13,8);}
++   if(i==2){for(int j=0;j<3;j++){g.DrawLine(p,1,3+j*6,17,3+j*6);g.DrawEllipse(p,4+j*3,1+j*6,4,4);}}
++   if(i==3){g.DrawPolygon(p,new[]{new Point(8,0),new Point(16,8),new Point(8,17),new Point(0,8)});g.DrawLine(p,4,8,12,8);g.DrawLine(p,8,4,8,12);}
++   if(i==4){g.DrawRectangle(p,1,1,15,15);g.DrawEllipse(p,4,4,2,2);g.DrawEllipse(p,11,11,2,2);g.DrawEllipse(p,7,7,2,2);}
++   if(i==7){g.DrawEllipse(p,1,1,16,16);g.DrawPolygon(p,new[]{new Point(9,3),new Point(13,9),new Point(9,15),new Point(5,9)});}
++   if(i==6){g.DrawEllipse(p,1,1,16,16);g.DrawLine(p,4,9,14,9);g.DrawLine(p,9,4,9,14);}
++   if(i==5)g.DrawPolygon(p,new[]{new Point(10,0),new Point(2,10),new Point(8,10),new Point(6,18),new Point(16,6),new Point(10,6)});
++  }g.Restore(st);
++ }
++ static void Crest(object s,PaintEventArgs e){
++  var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
++  g.TranslateTransform(22,23);g.RotateTransform(-17);
++  using(var line=new Pen(gold,2))g.DrawRectangle(line,-14,-15,22,30);
++  g.RotateTransform(28);using(var b=new SolidBrush(mint))g.FillRectangle(b,-8,-15,23,31);
++  using(var b=new SolidBrush(rail))g.FillPolygon(b,new[]{new Point(4,-10),new Point(6,-2),new Point(12,0),new Point(6,3),new Point(4,10),new Point(1,3),new Point(-5,0),new Point(1,-2)});
++ }
++ Dictionary<string,NumericUpDown> inputs=new Dictionary<string,NumericUpDown>();
++ string lastPlayer="";
++ void SetDefault(string op,string val){
++  var n=inputs[op];n.Value=Math.Min(n.Maximum,Math.Max(n.Minimum,Int(val)));
++ }
++ void ShowNumbers(string[] r){
++  string key=match+"."+side+"."+turn;
++  if(key==lastPlayer || r==null)return;
++  lastPlayer=key;
++  SetDefault("hp",r[3]);SetDefault("maxhp",r[4]);SetDefault("armor",r[5]);SetDefault("mana",r[6]);SetDefault("maxmana",r[7]);SetDefault("fatigue",r[10]);SetDefault("turnDraw",r[11]);SetDefault("turnArmor",r[15]);
++ }
++ readonly string folder;readonly bool preview;
++ ToolTip tips=new ToolTip{AutoPopDelay=16000,InitialDelay=320,ReshowDelay=140};
++ List<Chip> actions=new List<Chip>();List<Chip> nav=new List<Chip>();
++ Dictionary<string,Chip> toggles=new Dictionary<string,Chip>();
++ Dictionary<string,string[]> catalog=new Dictionary<string,string[]>();
++ Dictionary<string,int> indexes=new Dictionary<string,int>{{"lockHp",12},{"infiniteMana",13},{"autoFree",14},{"autoHeal",16},{"autoReady",17},{"autoPower",18},{"noFatigue",19}};
++ List<string[]> items=new List<string[]>();string[][] players=new string[3][];
++ string match="",pending="",raw="",phase="",feedback="",activeDeck="",deckMsg="";int side=1,tab=0,zone=0,turn;
++ bool advertised,online,ready;DateTime submitted,catalogStamp,deckStamp;
++ string[] zones={"H","D","B"};
++ Chip me,foe;Label title,status,stats,foot,mode,ruleText,activeLabel;
++ Panel host;Control[] pages=new Control[8];DeckPage deck;
++ ListView units,cards;TextBox query;ComboBox type;Label detail,found;
++ List<Chip> zoneBtns=new List<Chip>();Panel[] tools=new Panel[3];System.Windows.Forms.Timer timer;
++ public Studio(string data,bool sample=false){
++  folder=data;preview=sample;Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);Text="单机炉石  ·  对局工坊     1.1";Font=F(10);BackColor=bg;ForeColor=white;DoubleBuffered=true;AutoScaleMode=AutoScaleMode.None;StartPosition=FormStartPosition.CenterScreen;
++  ClientSize=new Size(Math.Min(1100,Screen.PrimaryScreen.WorkingArea.Width-28),Math.Min(738,Screen.PrimaryScreen.WorkingArea.Height-54));MinimumSize=new Size(980,674);
++  var bar=Box(this,0,0,166,ClientSize.Height,rail);bar.Anchor=AnchorStyles.Left|AnchorStyles.Top|AnchorStyles.Bottom;
++  var logo=Box(bar,13,19,49,48,rail);logo.Paint+=Crest;
++  L(bar,"对局工坊",64,18,98,29,13,white,true);L(bar,"单机炉石 1.1",66,46,98,19,8.3f,dim);
++  L(bar,"对局工具",22,89,114,22,9,dim,true);
++  string[] sections={"对局概览","手牌与随从","跨职业组牌","生成卡库","趣味玩法","强力模式","开局增益","英雄技能"};
++  for(int i=0;i<sections.Length;i++){int ix=i;var n=Btn(bar,sections[i],12,i==5?477:i==6?365:i==7?413:125+i*48,142,42,()=>ShowPage(ix),rail,white);n.icon=i;nav.Add(n);}
++  Box(bar,22,466,119,1,edge);
++  var pin=new CheckBox{Location=new Point(22,bar.Height-90),Size=new Size(130,28),Text="始终置顶",ForeColor=dim,Anchor=AnchorStyles.Left|AnchorStyles.Bottom};pin.CheckedChanged+=(s,e)=>TopMost=pin.Checked;bar.Controls.Add(pin);
++  L(bar,"F8   显示 / 隐藏",22,bar.Height-53,136,25,9,dim).Anchor=AnchorStyles.Left|AnchorStyles.Bottom;
++  var head=Box(this,166,0,ClientSize.Width-166,86,bg);head.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
++  title=L(head,"",22,11,200,34,16,white,true);status=L(head,"",220,15,head.Width-432,29,10,mint,true);status.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
++  me=Btn(head,"我方",head.Width-185,16,77,32,()=>SelectSide(1),mint,bg);foe=Btn(head,"敌方",head.Width-100,16,77,32,()=>SelectSide(2),tile,white);
++  me.Anchor=foe.Anchor=AnchorStyles.Right|AnchorStyles.Top;
++  stats=L(head,"",24,50,head.Width-45,27,10,dim);stats.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
++  var strip=Box(this,166,ClientSize.Height-42,ClientSize.Width-166,42,rail);strip.Anchor=AnchorStyles.Bottom|AnchorStyles.Right|AnchorStyles.Left;
++  foot=L(strip,"",20,6,strip.Width-260,30,9.5f,mint);foot.Anchor=AnchorStyles.Left|AnchorStyles.Top|AnchorStyles.Right;
++  mode=L(strip,"",strip.Width-238,6,220,30,9,gold);mode.TextAlign=ContentAlignment.MiddleRight;mode.Anchor=AnchorStyles.Right|AnchorStyles.Top;
++  host=Box(this,186,87,ClientSize.Width-206,ClientSize.Height-141,bg);host.Anchor=AnchorStyles.Bottom|AnchorStyles.Left|AnchorStyles.Right|AnchorStyles.Top;
++  for(int i=0;i<pages.Length;i++){if(i==2)continue;var p=new Panel{Dock=DockStyle.Fill,AutoScroll=true,Visible=false,BackColor=bg};host.Controls.Add(p);pages[i]=p;}
++  deck=new DeckPage(folder,Report,OpenIdeasForDeck);pages[2]=deck;host.Controls.Add(deck);deck.Visible=false;
++  BuildMain();BuildCards();BuildLibrary();BuildFun();BuildPower();BuildBuffs();BuildHeroPowers();BuildPowerHotkeyBinding();StyleTables(host);
++  Report("选择操作对象，输入数值后点击按钮。");ShowPage(0);RefreshState();
++  if(!preview){timer=new System.Windows.Forms.Timer{Interval=480};timer.Tick+=(s,e)=>{if(Visible&&WindowState!=FormWindowState.Minimized)RefreshState();};timer.Start();}
++ }
++ Chip Btn(Control parent,string text,int x,int y,int w,int h,Action run,Color fill,Color ink){
++  var b=new Chip{Text=text,Bounds=new Rectangle(x,y,w,h),fill=fill,ink=ink};parent.Controls.Add(b);
++  b.Click+=(s,e)=>{try{run();}catch(Exception ex){Warn(ex.Message);}};return b;
++ }
++ Chip Act(Control parent,string text,int x,int y,int w,Action run,bool strong=false){
++  var b=Btn(parent,text,x,y,w,35,run,strong?C("453629"):C("253C4D"),strong?gold:mint);actions.Add(b);return b;
++ }
++ void ShowPage(int target){
++  tab=target;if(tab==0)Report("选择操作对象，输入数值后点击按钮。");if(tab==1)Report("先选区域和卡牌，再使用右侧操作。");if(tab==4)Report("回合规则可叠加。关闭规则后，已经发生的改动会保留。");if(tab==5)Report("金色开关表示已开启，再点一次即可关闭。");if(tab==6){LoadBuffs();Report("冒险默认使用关卡配置，可在游戏设置中开启工坊增益。");}for(int i=0;i<pages.Length;i++){
++   nav[i].fill=target==i?(i==5?C("43362A"):C("1C3E40")):rail;nav[i].ink=i==5?gold:target==i?mint:dim;nav[i].Invalidate();
++   pages[i].Visible=i==target;
++  }
++  pages[target].BringToFront();title.Text=nav[target].Text;
++  if(target==0)ShowHotkeyStatus(ReadHotkeys());
++  status.Width=Math.Max(0,status.Parent.Width-status.Left-210);
++  if(target==2){deck.Reload();Report("普通套牌请在游戏的「我的收藏」编辑。这里可跨职业、重复带牌。");}
++  if(target==4)FunGroup(funIndex);
++  if(target==7){LoadPowers();ShowPower();ShowHotkeyStatus(ReadHotkeys());Report("选中技能，点击「设为热键 4」。对局中按主键盘 4 替换我方技能。");}
++  if(target==3){Report("宝藏牌含任务奖励、特殊武器、衍生牌和冒险专属牌。");}
++  Render();
++ }
++ void SelectSide(int n){side=n;Render();RenderUnits();}
++ void Report(string s){feedback=s;foot.Text=s;tips.SetToolTip(foot,s);foot.ForeColor=mint;}
++ void Warn(string s){Report(s);foot.ForeColor=gold;}
++ void Selected(Chip b,bool on,Color hi){b.fill=on?hi:tile;b.ink=on?bg:dim;b.Invalidate();}
++ Panel Section(int ix,string name,int column,int y,int height,Color accent,int titleWidth=315){
++  var parent=pages[ix];var box=Box(parent,0,y,375,height,tile);
++  Action layout=()=>{int half=(Math.Max(738,parent.ClientSize.Width)-14)/2;box.SetBounds(column*(half+14),y,half,height);};
++  layout();parent.Resize+=(s,e)=>layout();L(box,name,17,10,titleWidth,28,11.5f,accent,true);return box;
++ }
++ NumericUpDown Number(Control parent,int x,int y,int w,int low,int high,int val){
++  var n=new NumericUpDown{Minimum=low,Maximum=high,Value=val,Bounds=new Rectangle(x,y,w,30),BackColor=bg,ForeColor=white,Font=F(11),TextAlign=HorizontalAlignment.Center,BorderStyle=BorderStyle.FixedSingle};
++  parent.Controls.Add(n);return n;
++ }
++ void Set(Control p,int y,string label,string op,int low,int high,int val,string hint=""){
++  var l=L(p,label,17,y,147,35,10,white);var n=Number(p,p.Width-195,y+4,84,low,high,val);
++  var b=Act(p,op=="draw"?"抽牌":op=="addmana"?"获得":"设置",p.Width-100,y,83,()=>Send(op,(int)n.Value));
++  inputs[op]=n;n.Anchor=b.Anchor=AnchorStyles.Right|AnchorStyles.Top;
++  if(hint!=""){tips.SetToolTip(l,hint);tips.SetToolTip(n,hint);tips.SetToolTip(b,hint);}
++ }
++ void Pair(Control p,int y,string one,string op1,string two,string op2){
++  int w=(p.Width-44)/2;var a=Act(p,one,17,y,w,()=>Send(op1));var b=Act(p,two,27+w,y,w,()=>Send(op2));
++  p.Resize+=(s,e)=>{a.Width=b.Width=(p.Width-44)/2;b.Left=27+a.Width;};
++ }
++ void BuildMain(){
++  var a=Section(0,"英雄",0,0,245,mint);
++  Set(a,49,"当前生命","hp",1,999,30);Set(a,96,"生命上限","maxhp",1,999,30);Set(a,143,"护甲","armor",0,999,5);Set(a,190,"疲劳计数","fatigue",0,999,0);
++  var b=Section(0,"法力水晶",1,0,245,C("8EC8FF"));
++  Set(b,49,"可用水晶","mana",0,100,5);Set(b,96,"水晶上限","maxmana",1,100,10,"立即充满并设置后续回合的上限");Set(b,143,"增加临时水晶","addmana",1,100,1);Pair(b,190,"充满水晶","refill","解除过载","unlock");
++  var d=Section(0,"抽牌与回合",0,259,232,gold);
++  Set(d,47,"立即抽牌","draw",1,10,1);Set(d,92,"每回合抽牌","turnDraw",-1,10,1,"-1 恢复默认，0 不自然抽牌");Set(d,137,"每回合加护甲","turnArmor",0,999,1);
++  ruleText=L(d,"",17,181,350,39,9,dim);
++  var c=Section(0,"英雄技能与行动",1,259,232,violet,166);
++  var shortcut=Btn(c,"设置技能热键 4",c.Width-176,7,159,32,OpenPowerBinding,mint,bg);
++  shortcut.Anchor=AnchorStyles.Right|AnchorStyles.Top;
++  Set(c,47,"技能费用","skillCost",0,100,2);Pair(c,94,"刷新技能","power","刷新攻击","ready");
++  var reset=Act(c,"重置所选方个人规则",17,142,c.Width-206,()=>Send("reset"));
++  hotkeySetup=Btn(c,"数字热键设置",c.Width-176,142,159,35,OpenHotkeySettings,bg,white);
++  reset.Anchor=AnchorStyles.Left|AnchorStyles.Right|AnchorStyles.Top;
++  hotkeySetup.Anchor=AnchorStyles.Right|AnchorStyles.Top;
++  activeLabel=L(c,"",17,182,c.Width-34,37,9,dim);activeLabel.Anchor=reset.Anchor;
++ }
++
++ Chip hotkeySetup,cardHotkey,powerHotkey;
++ Label powerBinding;
++ CheckBox powerKeysEnabled;
++
++ sealed class HotkeySettings {
++  public bool Enabled;
++  public string Card="",Power="";
++ }
++
++ string HotkeyFile {get{return Path.Combine(folder,"hotkeys.cfg");}}
++
++ static bool IsHotkeyId(string id){
++  return id.Length<=96&&id.All(ch=>ch>='0'&&ch<='9'||ch>='A'&&ch<='Z'||ch>='a'&&ch<='z'||ch=='_'||ch=='-');
++ }
++
++ HotkeySettings ReadHotkeys(){
++  var defaults=new HotkeySettings();
++  try{
++   var info=new FileInfo(HotkeyFile);
++   if(!info.Exists||info.Length>4096)return defaults;
++   var lines=File.ReadAllLines(info.FullName,Encoding.UTF8);
++   if(lines.Length!=3||lines[0]!="enabled=0"&&lines[0]!="enabled=1"
++    ||!lines[1].StartsWith("card=",StringComparison.Ordinal)
++    ||!lines[2].StartsWith("power=",StringComparison.Ordinal))return defaults;
++   string card=lines[1].Substring(5),power=lines[2].Substring(6);
++   if(ModifierTreasureList.Removed(card))card="";
++   return IsHotkeyId(card)&&IsHotkeyId(power)
++    ?new HotkeySettings{Enabled=lines[0]=="enabled=1",Card=card,Power=power}:defaults;
++  }catch(IOException){return defaults;}
++  catch(UnauthorizedAccessException){return defaults;}
++ }
++
++ void SaveHotkeys(HotkeySettings settings){
++  if(!IsHotkeyId(settings.Card)||!IsHotkeyId(settings.Power))throw new IOException("快捷键目标的编号无效。");
++  Directory.CreateDirectory(folder);
++  string file=HotkeyFile,temp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
++  string body="enabled="+(settings.Enabled?"1":"0")+"\ncard="+settings.Card+"\npower="+settings.Power+"\n";
++  try{
++   File.WriteAllText(temp,body,new UTF8Encoding(false));
++   if(File.Exists(file))File.Replace(temp,file,null);
++   else File.Move(temp,file);
++  }finally{if(File.Exists(temp))File.Delete(temp);}
++  ShowHotkeyStatus(settings);
++ }
++
++ void ShowHotkeyStatus(HotkeySettings settings){
++  hotkeySetup.Text=settings.Enabled?"热键设置 · 已开启":"热键设置 · 已关闭";
++  hotkeySetup.fill=settings.Enabled?C("1C3E40"):bg;
++  hotkeySetup.ink=settings.Enabled?mint:white;
++  hotkeySetup.Invalidate();
++  powerKeysEnabled.Checked=settings.Enabled;
++  powerKeysEnabled.ForeColor=settings.Enabled?mint:gold;
++  powerBinding.Text="4   替换我方技能    "+(settings.Power==""?"未绑定，请从下方选择":HotkeyTargetName(settings.Power,true));
++  tips.SetToolTip(powerBinding,powerBinding.Text);
++ }
++
++ string HotkeyTargetName(string id,bool power){
++  if(id=="")return "未选择";
++  string[] row;
++  if(power)row=powerRows.FirstOrDefault(p=>p[0]==id);
++  else if(!catalog.TryGetValue(id,out row))special.TryGetValue(id,out row);
++  return row==null?id:row[1]+"  ·  "+id;
++ }
++
++ void OpenHotkeySettings(){
++  LoadPowers();
++  var settings=ReadHotkeys();
++  int targetPage=-1;
++  using(var dialog=new Form{Text="数字热键设置",ClientSize=new Size(570,390),BackColor=bg,ForeColor=white,
++   Font=F(10),FormBorderStyle=FormBorderStyle.FixedDialog,AutoScaleMode=AutoScaleMode.None,
++   StartPosition=FormStartPosition.CenterParent,MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false}){
++   L(dialog,"在游戏对局中使用主键盘顶排数字键。操作作用于我方。",20,15,530,32,10,dim);
++   var enabled=new CheckBox{Text="启用数字热键",Checked=settings.Enabled,ForeColor=mint,
++    Bounds=new Rectangle(20,56,180,30),Font=F(10,true)};
++   dialog.Controls.Add(enabled);
++   L(dialog,"1    抽 1 张牌",24,99,525,34,10,white);
++   L(dialog,"2    恢复 5 点生命，增加 5 点护甲",24,135,525,34,10,white);
++   var cardLabel=L(dialog,"",24,171,348,34,10,white);
++   var powerLabel=L(dialog,"",24,207,348,34,10,white);
++   L(dialog,"5    本回合获得 1 点可用法力",24,243,525,34,10,white);
++   L(dialog,"6    法力上限提高 1 点，获得 1 颗空水晶",24,279,525,34,10,white);
++   L(dialog,"7、8、9、0    未分配",24,318,250,34,9.5f,dim);
++   var close=Btn(dialog,"关闭",452,329,96,35,dialog.Close,tile,white);
++   close.DialogResult=DialogResult.Cancel;
++   dialog.CancelButton=close;
++   Action<Action<HotkeySettings>> change=null;
++   var clearCard=Btn(dialog,"清除",483,171,65,32,()=>change(next=>next.Card=""),tile,white);
++   var clearPower=Btn(dialog,"清除",483,207,65,32,()=>change(next=>next.Power=""),tile,white);
++   Btn(dialog,"选择卡牌",378,171,96,32,()=>{targetPage=3;dialog.Close();},mint,bg);
++   Btn(dialog,"选择技能",378,207,96,32,()=>{targetPage=7;dialog.Close();},mint,bg);
++   Action updateTargets=()=>{
++    cardLabel.Text="3    生成到手牌　"+HotkeyTargetName(settings.Card,false);
++    powerLabel.Text="4    替换英雄技能　"+HotkeyTargetName(settings.Power,true);
++    tips.SetToolTip(cardLabel,cardLabel.Text);tips.SetToolTip(powerLabel,powerLabel.Text);
++    clearCard.Enabled=settings.Card!="";
++    clearPower.Enabled=settings.Power!="";
++   };
++   bool updating=false;
++   change=edit=>{
++    var next=ReadHotkeys();
++    edit(next);
++    try{SaveHotkeys(next);settings=next;updateTargets();}
++    catch(Exception error){
++     updating=true;enabled.Checked=settings.Enabled;updating=false;
++     MessageBox.Show(dialog,"未保存数字热键设置："+error.Message,"数字热键设置",MessageBoxButtons.OK,MessageBoxIcon.Warning);
++    }
++   };
++   enabled.CheckedChanged+=(s,e)=>{if(!updating)change(next=>next.Enabled=enabled.Checked);};
++   updateTargets();
++   dialog.ShowDialog(this);
++  }
++  if(targetPage<0)return;
++  if(targetPage==7){OpenPowerBinding();return;}
++  ShowPage(targetPage);
++  Report("搜索并选中一张可用卡牌，再点击「设为热键 3」。");query.Focus();
++ }
++
++ bool CanBindCard(string[] row){return row!=null&&(!treasures||row[8]!="图鉴"&&row[8]!="被动");}
++
++ void BindCardHotkey(){
++  var row=SelectedCard();
++  if(!CanBindCard(row))throw new InvalidOperationException("请选择一张能加入手牌的卡牌。");
++  var settings=ReadHotkeys();settings.Card=row[0];SaveHotkeys(settings);
++  Report("热键 3 已设为「"+row[1]+"」。"+(settings.Enabled?"":"可在「对局概览」启用数字热键。"));
++ }
++
++ void OpenPowerBinding(){
++  powerStatus.SelectedIndex=0;powerGroup.SelectedIndex=0;powerQuery.Clear();
++  ShowPage(7);powerQuery.Focus();
++ }
++
++ void BuildPowerHotkeyBinding(){
++  var box=powerList.Parent;
++  var bar=Box(box,powerList.Left,powerList.Top,powerList.Width,49,rail);
++  bar.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
++  powerList.SetBounds(powerList.Left,bar.Bottom+8,powerList.Width,powerList.Height-bar.Height-8);
++  powerBinding=L(bar,"",12,5,bar.Width-335,39,10,white,true);
++  powerBinding.UseMnemonic=false;
++  bar.Resize+=(s,e)=>powerBinding.Width=Math.Max(1,bar.ClientSize.Width-335);
++  powerKeysEnabled=new CheckBox{Text="启用数字热键",Font=F(10,true),
++   Bounds=new Rectangle(bar.Width-309,7,143,35),Anchor=AnchorStyles.Top|AnchorStyles.Right};
++  bar.Controls.Add(powerKeysEnabled);
++  powerKeysEnabled.Click+=(s,e)=>{
++   try{
++    var settings=ReadHotkeys();settings.Enabled=powerKeysEnabled.Checked;SaveHotkeys(settings);
++    Report(settings.Enabled?"数字热键已开启，在我方回合按主键盘 4 替换技能。":"数字热键已关闭，已保留绑定。");
++   }catch(Exception ex){ShowHotkeyStatus(ReadHotkeys());Warn(ex.Message);}
++  };
++  tips.SetToolTip(powerKeysEnabled,"控制所有数字热键，关闭后保留绑定。");
++  powerHotkey=Btn(bar,"设为热键 4",bar.Width-158,6,150,37,()=>{
++   var row=PickedPower();
++   if(row==null){powerList.Focus();Warn("请先在下方列表中选中一个英雄技能，再点「设为热键 4」。");return;}
++   if(row[5]!=""){Warn("这项技能仅供查看，请在「可替换」列表中选择技能。");return;}
++   var settings=ReadHotkeys();settings.Power=row[0];SaveHotkeys(settings);
++   Report("热键 4 已设为「"+row[1]+"」。"+(settings.Enabled?"我方回合按主键盘 4 即可替换。":"请勾选上方「启用数字热键」。"));
++  },mint,bg);
++  powerHotkey.Anchor=AnchorStyles.Top|AnchorStyles.Right;
++  tips.SetToolTip(powerHotkey,"保存选中的技能。在游戏内按主键盘 4，只替换我方技能。");
++ }
++ ListView Table(Control p,params string[] names){
++  var list=new ListView{View=View.Details,MultiSelect=false,FullRowSelect=true,HideSelection=false,ShowItemToolTips=true,BackColor=tile,ForeColor=white,BorderStyle=BorderStyle.None,Font=F(10),HeaderStyle=ColumnHeaderStyle.Nonclickable};
++  for(int i=0;i<names.Length;i+=2)list.Columns.Add(names[i],Int32.Parse(names[i+1]));
++  p.Controls.Add(list);return list;
++ }
++ int Pick(){
++  if(units.SelectedItems.Count!=1)throw new Exception("请先选择一张牌");
++  return Int((string)units.SelectedItems[0].Tag);
++ }
++ void Target(Control p,int x,int y,string label,string op,int w=135){Act(p,label,x,y,w,()=>Send(op,0,Pick()));}
++ void TargetNumber(Control p,int y,string label,string op,int lo,int hi,int v){
++  var n=Number(p,16,y+4,96,lo,hi,v);Act(p,label,124,y,172,()=>Send(op,(int)n.Value,Pick()));
++ }
++ void BuildCards(){
++  var p=pages[1];var pane=Box(p,0,0,p.Width-332,p.Height,tile);pane.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Bottom|AnchorStyles.Right;
++  string[] titles={"手牌","牌库","战场"};
++  for(int i=0;i<3;i++){
++   int k=i;zoneBtns.Add(Btn(pane,titles[i],14+i*106,13,97,34,()=>{zone=k;RenderUnits();},bg,dim));
++   var area=tools[i]=Box(p,p.Width-318,0,318,Math.Max(p.Height,490),tile);area.Anchor=AnchorStyles.Right|AnchorStyles.Bottom|AnchorStyles.Top;
++   L(area,new[]{"手牌操作","牌库操作","随从操作"}[i],16,9,240,40,12,mint,true);
++  }
++  units=Table(pane,"卡牌","181","费用","55","攻 / 血","73","关键词","169");
++  units.SetBounds(14,63,pane.Width-28,pane.Height-109);units.Anchor=(AnchorStyles)15;
++  Action fit=()=>{units.Columns[3].Width=Math.Max(80,units.ClientSize.Width-333);};pane.Resize+=(s,e)=>fit();pane.VisibleChanged+=(s,e)=>fit();
++  L(pane,"先选牌，再点右侧操作。# 数字区分同名卡。",14,pane.Height-41,pane.Width-28,35,9,dim).Anchor=AnchorStyles.Bottom|AnchorStyles.Left|AnchorStyles.Right;
++  var a=tools[0];TargetNumber(a,60,"设置费用","cost",0,100,1);
++  Target(a,16,112,"复制一张","copy",280);Target(a,16,159,"洗回牌库","recycle",280);Target(a,16,206,"弃掉所选手牌","discard",280);
++  L(a,"洗回牌库不会触发弃牌效果。",16,255,280,47,9,dim);
++  var b=tools[1];Target(b,16,60,"抽取这张牌","tutor",280);Target(b,16,108,"放到牌库顶","top",280);Target(b,16,156,"放到牌库底","bottom",280);
++  Act(b,"重新洗牌",16,204,280,()=>Send("shuffle"));L(b,"牌库按抽取顺序排列，顶部通常最先抽到。",16,256,276,62,9,dim);
++  var d=tools[2];TargetNumber(d,51,"设置攻击","attack",0,999,3);TargetNumber(d,95,"设置生命","health",1,999,4);
++  var labels=new[]{"圣盾","嘲讽","风怒","冲锋","吸血","剧毒","潜行","突袭","冻结","解冻","沉默","回到手牌","消灭随从"};
++  var codes=new[]{"shield","taunt","windfury","charge","lifesteal","poison","stealth","rush","freeze","thaw","silence","bounce","destroy"};
++  for(int i=0;i<labels.Length;i++)Target(d,16+145*(i%2),149+45*(i/2),labels[i],codes[i]);
++ }
++ void RenderUnits(){
++  if(units==null)return;
++  for(int i=0;i<3;i++){Selected(zoneBtns[i],zone==i,mint);tools[i].Visible=i==zone;}
++  string current=units.SelectedItems.Count==0?"":units.SelectedItems[0].Tag as string;
++  var rows=items.Where(r=>Int(r[1])==side&&r[2]==zones[zone]);if(zone==1)rows=rows.Reverse();
++  int first=units.Visible && units.Items.Count>0 && units.TopItem!=null?units.TopItem.Index:0;
++  units.BeginUpdate();units.Items.Clear();
++  foreach(var r in rows){
++   var x=new ListViewItem(r[5]+"  #"+r[3]){Tag=r[3]};
++   x.SubItems.Add(r[6]);x.SubItems.Add(r[8]=="0"?"—":r[7]+" / "+r[8]);x.SubItems.Add(r[9]);
++   string[] meta;x.ToolTipText=r[4]+((catalog.TryGetValue(r[4],out meta)||special.TryGetValue(r[4],out meta))?"   "+meta[4]:"");
++   if(r[9].Contains("合作首领"))x.ForeColor=gold;units.Items.Add(x);if(current==r[3])x.Selected=true;
++  }
++  units.EndUpdate();if(first>0&&first<units.Items.Count && units.Visible)units.TopItem=units.Items[first];
++ }
++ bool treasures,filtering;DateTime specialStamp,setStamp;
++ Chip commonTab,treasureTab,activate;Chip[] ordinaryActions=new Chip[3];ComboBox category,edition,librarySet,libraryCost,libraryHero,libraryRarity;
++ Dictionary<string,string> setNames=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
++ Label hint,guideText;Panel libraryBox;
++ Dictionary<string,string[]> special=new Dictionary<string,string[]>(StringComparer.Ordinal);
++ ComboBox Drop(Panel p,int x,int y,int width,params string[] opts){
++  var cb=new ComboBox{Bounds=new Rectangle(x,y,width,30),DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,BackColor=bg,ForeColor=white};
++  cb.Items.AddRange(opts);cb.SelectedIndex=0;p.Controls.Add(cb);cb.SelectedIndexChanged+=(s,e)=>Filter();return cb;
++ }
++ void BuildLibrary(){
++  var p=pages[3];var box=libraryBox=Box(p,0,0,p.Width,p.Height,tile);box.Anchor=(AnchorStyles)15;
++  commonTab=Btn(box,"普通卡牌",14,12,97,34,()=>SelectLibrary(false),mint,bg);
++  treasureTab=Btn(box,"宝藏牌",119,12,97,34,()=>SelectLibrary(true),bg,gold);
++  L(box,"搜索",228,12,49,34,10,dim,true);
++  query=new TextBox{Bounds=new Rectangle(280,16,235,28),BackColor=bg,ForeColor=white,BorderStyle=BorderStyle.FixedSingle,Font=F(11)};
++  box.Controls.Add(query);tips.SetToolTip(query,"输入卡名、效果、来源或编号");query.TextChanged+=(s,e)=>Filter();
++  type=Drop(box,528,16,103,CardFilters.Types);
++  found=L(box,"",641,12,104,35,9,dim);
++  category=Drop(box,15,57,146,"全部分类");
++  edition=Drop(box,15,57,146,"全部版本","普通版本","经典版本");
++  librarySet=Drop(box,168,57,156,"全部扩展包");librarySet.DropDownWidth=204;librarySet.MaxDropDownItems=16;libraryCost=Drop(box,331,57,90,"全部费用");for(int i=0;i<=10;i++)libraryCost.Items.Add(i==10?"10 费以上":i+" 费");
++  libraryHero=Drop(box,428,57,103,"全部职业");libraryRarity=Drop(box,538,57,108,"全部稀有度");
++  Btn(box,"清筛选",653,56,84,30,ResetLibraryFilters,tile,white);
++  guideText=L(box,"",16,94,box.Width-32,29,9,dim);guideText.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
++  cards=Table(box,"卡牌","171","费用","52","类型","58","职业","75","稀有度","100","编号","144","说明","260");
++  cards.Anchor=(AnchorStyles)15;
++  box.Resize+=(s,e)=>FitLibrary();box.VisibleChanged+=(s,e)=>FitLibrary();
++  detail=L(box,"",17,box.Height-123,box.Width-40,62,9.6f,white);detail.Anchor=AnchorStyles.Bottom|AnchorStyles.Left|AnchorStyles.Right;
++  cards.SelectedIndexChanged+=(s,e)=>CardDetail();
++  string[] ops={"give","summon","deckAdd"};
++  for(int k=0;k<3;k++){
++   string op=ops[k];var btn=ordinaryActions[k]=Act(box,new[]{"加入手牌","直接召唤","洗入牌库"}[k],16+146*k,box.Height-51,135,()=>Generate(op));btn.Anchor=AnchorStyles.Left|AnchorStyles.Bottom;
++  }
++  activate=Act(box,"触发被动宝藏",16,box.Height-51,170,()=>Generate("passive"));activate.Anchor=AnchorStyles.Bottom|AnchorStyles.Left;
++  cardHotkey=Btn(box,"设为热键 3",453,box.Height-51,124,35,BindCardHotkey,rail,mint);
++  cardHotkey.Anchor=AnchorStyles.Bottom|AnchorStyles.Left;
++  tips.SetToolTip(cardHotkey,"保存设置后，在游戏内按 3 将所选卡加入手牌。");
++  hint=L(box,"",589,box.Height-52,box.Width-605,35,9,dim);hint.Anchor=AnchorStyles.Left|AnchorStyles.Right|AnchorStyles.Bottom;
++  SelectLibrary(false);
++ }
++ void FitLibrary(){
++  int y=131;cards.SetBounds(15,y,Math.Max(100,libraryBox.ClientSize.Width-30),Math.Max(100,libraryBox.ClientSize.Height-y-127));
++  cards.Columns[6].Width=Math.Max(85,cards.ClientSize.Width-622);
++ }
++ IEnumerable<string[]> VisibleSpecials(){return special.Values.Where(row=>Specials.Visible(row[0],row[6],row[8]));}
++ void ReloadLibraryFilters(){
++  string selectedSet=librarySet.SelectedItem as string,selectedHero=libraryHero.SelectedItem as string,selectedRarity=libraryRarity.SelectedItem as string;
++  var pool=(treasures?VisibleSpecials():catalog.Values).ToArray();filtering=true;
++  try{
++   string previous=type.SelectedItem as string;
++   type.Items.Clear();type.Items.AddRange(CardFilters.AvailableTypes(pool.Select(row=>CardFilters.Type(row[3],row[4],treasures?row[8]:""))));
++   type.SelectedIndex=previous!=null&&type.Items.Contains(previous)?type.Items.IndexOf(previous):0;
++   librarySet.Items.Clear();librarySet.Items.Add("全部扩展包");if(!treasures)librarySet.Items.AddRange(new[]{CardFilters.Release,CardFilters.Recent});foreach(string name in pool.Select(r=>CardFilters.SetName(r[0],setNames)).Distinct().OrderBy(s=>s))librarySet.Items.Add(name);
++   librarySet.SelectedIndex=librarySet.Items.Contains(selectedSet)?librarySet.Items.IndexOf(selectedSet):0;
++   libraryHero.Items.Clear();libraryHero.Items.Add("全部职业");foreach(string name in pool.Select(r=>r[5]).Where(s=>s!="").Distinct().OrderBy(s=>s))libraryHero.Items.Add(name);
++   libraryHero.SelectedIndex=libraryHero.Items.Contains(selectedHero)?libraryHero.Items.IndexOf(selectedHero):0;
++   libraryRarity.Items.Clear();libraryRarity.Items.Add("全部稀有度");foreach(string name in catalog.Values.Select(r=>r[6]).Where(s=>s!="").Distinct().OrderBy(s=>s))libraryRarity.Items.Add(name);
++   libraryRarity.SelectedIndex=libraryRarity.Items.Contains(selectedRarity)?libraryRarity.Items.IndexOf(selectedRarity):0;
++  }finally{filtering=false;}
++ }
++ void ResetLibraryFilters(){filtering=true;try{query.Clear();type.SelectedIndex=category.SelectedIndex=edition.SelectedIndex=librarySet.SelectedIndex=libraryCost.SelectedIndex=libraryHero.SelectedIndex=libraryRarity.SelectedIndex=0;}finally{filtering=false;}Filter();}
++ void SelectLibrary(bool value){
++  filtering=true;treasures=value;query.Clear();type.SelectedIndex=category.SelectedIndex=edition.SelectedIndex=librarySet.SelectedIndex=libraryCost.SelectedIndex=libraryHero.SelectedIndex=libraryRarity.SelectedIndex=0;
++  Selected(commonTab,!value,mint);Selected(treasureTab,value,gold);
++  category.Visible=value;edition.Visible=!value;libraryRarity.Visible=!value;cards.Columns[4].Text=value?"分类":"稀有度";ReloadLibraryFilters();
++  filtering=false;FitLibrary();Filter();
++ }
++ string[] SelectedCard(){
++  if(cards.SelectedItems.Count!=1)return null;
++  string[] r;return (treasures?special:catalog).TryGetValue((string)cards.SelectedItems[0].Tag,out r)?r:null;
++ }
++ void Generate(string op){
++  var r=SelectedCard();if(r==null)throw new Exception("请选中一张卡牌。");
++  
++  if(treasures&&r[8]=="被动"&&op!="passive")throw new Exception("请使用触发被动宝藏。");
++  Send(op,0,0,r[0]);
++ }
++ void CardDetail(){
++  var r=SelectedCard();bool pass=r!=null&&treasures&&r[8]=="被动";
++  detail.Text=r==null?(treasures?"选择宝藏查看效果。想让被动在每场开局生效，可前往「开局增益」。":"输入卡名、效果或编号搜索，选择一张牌查看说明。"):
++   r[1]+"  ·  "+(r[4]==""?"无额外说明":r[4])+(treasures&&r[7]!=""?"   /   "+r[7]:"");
++  tips.SetToolTip(detail,detail.Text);
++  activate.Visible=pass;foreach(var b in ordinaryActions)b.Visible=!pass;
++  cardHotkey.Visible=!pass;cardHotkey.Enabled=CanBindCard(r);
++  hint.Left=pass?201:589;hint.Width=Math.Max(120,libraryBox.Width-hint.Left-16);
++  hint.ForeColor=pass?gold:dim;hint.Text=pass?"对所选方触发一次。开局效果请提前在「开局增益」选择。":"直接召唤随从不触发战吼";
++  LimitActions();
++ }
++ void LimitActions(){
++  var r=SelectedCard();bool ok=r!=null&&ready&&pending==""&&(!treasures||r[8]!="图鉴");
++  ordinaryActions[0].Enabled=ordinaryActions[2].Enabled=ok;ordinaryActions[1].Enabled=ok&&r[3]=="随从";activate.Enabled=ok;
++ }
++ void Filter(){
++  if(cards==null||filtering)return;
++  string q=query.Text.Trim();cards.BeginUpdate();cards.Items.Clear();var results=new List<ListViewItem>();
++  bool classic=!treasures&&edition.SelectedIndex==2;
++  guideText.Text=treasures?"可按来源搜「魔古信徒」或「野猪」。点分类可筛任务奖励、特殊武器等。":classic?"经典版费用和效果可能不同，稀有度按对应原卡显示。":"同名牌的经典版本带有〔经典〕标记。";
++  IEnumerable<string[]> source=treasures?VisibleSpecials().OrderBy(r=>Specials.Order(r[0])).ThenBy(r=>r[1]).AsEnumerable():catalog.Values.Where(x=>edition.SelectedIndex==0||classic==x[0].StartsWith("VAN_",StringComparison.Ordinal));
++  foreach(var r in source){
++   if(!CardFilters.MatchesType(type.Text,r[3],r[4],treasures?r[8]:""))continue;
++   if(!CardFilters.MatchesCost(libraryCost.Text,r[2]))continue;
++   if(libraryHero.SelectedIndex>0&&r[5]!=libraryHero.Text)continue;
++   if(librarySet.SelectedIndex>0&&!CardFilters.InSet(r[0],setNames,librarySet.Text))continue;
++   if(!treasures&&libraryRarity.SelectedIndex>0&&r[6]!=libraryRarity.Text)continue;
++   if(treasures){
++    if(category.SelectedIndex>0&&r[6]!=category.Text)continue;
++
++   }
++   if(q.Length>0&&!r.Any(field=>field.IndexOf(q,StringComparison.OrdinalIgnoreCase)>=0))continue;
++   var x=new ListViewItem(r[1]+(!treasures&&r[0].StartsWith("VAN_",StringComparison.Ordinal)?"〔经典〕":"")){Tag=r[0],ToolTipText=r[1]+"  "+r[0]+"  ·  "+CardFilters.SetName(r[0],setNames)+"  ·  "+CardFilters.Type(r[3],r[4])+"\n"+r[4]+(treasures?"\n"+r[7]+"  "+r[9]:"")};
++   x.SubItems.AddRange(new[]{r[2],r[3],r[5],r[6],r[0],r[4]});
++   if(r[6]=="传说"||r[6].Contains("宝藏")||(treasures&&Specials.Order(r[0])<2))x.ForeColor=gold;
++   results.Add(x);
++  }
++  cards.Items.AddRange(results.ToArray());cards.EndUpdate();found.Text=results.Count+" 张";CardDetail();
++ }
++
++ bool shared;int seat=1,season;string gameMode="",boss="";
++ Chip[] funTabs=new Chip[7],seasonSwitch=new Chip[6];
++ Panel[] groups=new Panel[7];ComboBox supplies;Label funStatus;
++ Dictionary<string,Label> toggleNames=new Dictionary<string,Label>();
++ bool CanSupply(string path){
++  try{
++   if(new FileInfo(path).Length>65536)return false;
++   var lines=File.ReadAllLines(path,Encoding.UTF8);
++   if(lines.Length<2||!lines[0].StartsWith("V2\t",StringComparison.Ordinal))return false;
++   int n=0;
++   foreach(var line in lines.Skip(1)){
++    string[] row=line.Split('\t'),card;int count;
++    if(row.Length!=2||!int.TryParse(row[1],out count)||count<1||count>99)return false;
++    if(!special.TryGetValue(row[0],out card)||card[8]!="被动")n+=count;
++   }
++   return n>=5;
++  }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
++ }
++ void FunGroup(int ix){
++  if(ix<0||ix>=groups.Length||groups[ix]==null)return;
++  funIndex=ix;foreach(var c in normalControls)c.Visible=ix<4;
++  for(int i=0;i<groups.Length;i++){if(groups[i]==null)continue;groups[i].Visible=i==ix;Selected(funTabs[i],i==ix,mint);}
++
++  if(ix==6){LoadIdeas();Report("选中玩法查看留牌与成长路线。开局增益、英雄技能建议需分别设置。");}
++  else Report("回合规则可叠加。已发生的改动会保留。");
++  if(ix==3){
++   string d=Path.Combine(folder,"Decks"),old=supplies.Text;supplies.Items.Clear();
++   if(Directory.Exists(d))foreach(string file in Directory.GetFiles(d,"*.tsv").Where(CanSupply).OrderBy(x=>x))supplies.Items.Add(Path.GetFileNameWithoutExtension(file));
++   if(supplies.Items.Count>0)supplies.SelectedIndex=supplies.Items.Contains(old)?supplies.Items.IndexOf(old):0;
++  }
++  if(foot!=null&&toggles.Count!=0)Render();
++ }
++ void Fun(int group,int i,string name,string desc,string op){
++  var p=groups[group];var box=Box(p,0,0,360,116,tile);
++  Color[] colors={mint,gold,C("93C8FF"),violet,gold,mint};
++  L(box,name,16,7,310,27,11.5f,colors[i],true);
++  var caption=L(box,desc,16,36,335,25,9.3f,dim);
++  caption.Anchor=AnchorStyles.Left|AnchorStyles.Top|AnchorStyles.Right;tips.SetToolTip(caption,desc);
++  Chip act;
++  if(op=="supply"){
++   supplies=new ComboBox{Bounds=new Rectangle(16,70,170,29),DropDownStyle=ComboBoxStyle.DropDownList,BackColor=bg,ForeColor=white};box.Controls.Add(supplies);
++   act=Act(box,"洗入 3 张",196,66,120,()=>{if(supplies.SelectedIndex<0)throw new Exception("请先组好一套至少有 5 张可抽取卡牌的套牌。");Send(op,0,0,supplies.Text);});
++  }else if(group==2){
++   act=Act(box,"开启规则",16,66,130,()=>Send(op,(season&(1<<i))==0?1:0));seasonSwitch[i]=act;
++  }else act=Act(box,op=="gift"?"送给所选方":op=="race"||op=="fortify"?"启用规则":"双方生效",16,66,130,()=>Send(op));
++  Action arrange=()=>{int w=(p.Width-12)/2,h=Math.Min(142,(p.Height-20)/3);box.SetBounds((i%2)*(w+12),i/2*(h+10),w,h);act.Top=h-45;caption.Top=(h-45-26+33)/2;if(op=="supply")supplies.Top=h-41;};
++  p.Resize+=(s,e)=>arrange();arrange();
++ }
++ void BuildFun(){
++  var p=pages[4];string[] labels={"双方挑战","随机事件","每回合","牌桌补给",null,null,"套牌灵感"};
++  for(int i=0;i<labels.Length;i++){
++   // Index 6 is also used by the shared deck template page.
++   if(labels[i]==null)continue;
++   int ix=i;funTabs[i]=Btn(p,labels[i],(i==6?4:i)*146,0,137,34,()=>FunGroup(ix),tile,dim);
++   groups[i]=Box(p,0,45,756,390,bg);
++  }
++  funStatus=L(p,"",735,0,160,33,9.3f,gold);
++  Fun(0,0,"同一份礼物","双方各拿到一张相同的随机 1 至 5 费随从。","twins");
++  Fun(0,1,"双倍节奏","双方每回合抽两张，直到恢复抽牌。","race");
++  Fun(0,2,"护甲拉锯战","双方在各自回合开始时增加 3 点护甲。","fortify");
++  Fun(0,3,"水晶追平","双方水晶上限对齐较高一方，并立即充满。","equalMana");
++  Fun(0,4,"集结号","双方生命最低的普通随从各加 2 点生命上限。","rally");
++  Fun(0,5,"恢复抽牌","双方恢复自然抽牌，保留其他规则。","normalDraw");
++  Fun(1,0,"镜像法术","双方各拿到一张相同的随机 1 至 5 费法术。","spellPair");
++  Fun(1,1,"巨龙降临","双方各拿到一张相同的随机 4 费及以上的龙。","dragonPair");
++  Fun(1,2,"迷你军团","双方分别随机获得一张 1 费随从牌。","tiny");
++  Fun(1,3,"荒野奇遇","双方分别随机获得一张 5 费及以下的野兽牌。","beasts");
++  Fun(1,4,"传说宝藏","双方牌库各洗入一张相同的 4 费及以上传说随从。","treasure");
++  Fun(1,5,"法术盲盒","给选中一方一张随机 1 至 5 费法术。","gift");
++  Fun(2,0,"回春泉","回合开始时，英雄恢复 2 点生命。","spring");
++  Fun(2,1,"水晶火花","每回合多获得 1 枚临时法力水晶。","spark");
++  Fun(2,2,"幸运折扣","随机一张有费用的手牌减 1 费。","sale");
++  Fun(2,3,"守护之光","没有圣盾的随从中，生命最低者获得圣盾。","guard");
++  Fun(2,4,"晨间训练","攻击力最低的随从获得 1 点攻击力。","sparring");
++  Fun(2,5,"随队医师","为受伤最多的随从恢复 2 点生命。","repair");
++  Fun(3,0,"套牌补给","从一套牌中随机选 3 张，洗入所选方牌库。","supply");
++  Fun(3,1,"篝火休整","双方英雄各恢复 5 点生命，不超过当前上限。","camp");
++  Fun(3,2,"风暴洗牌","双方同时重洗牌库，已在手中的牌保持不变。","reshuffle");
++  var guide=Box(groups[3],0,0,360,116,rail);
++  L(guide,"牌桌补给",16,8,300,27,11,mint,true);
++  L(guide,"冒险在游戏内选择。需要临时补牌时，可以从自己的套牌里抽取。",16,38,325,67,9.4f,dim).Anchor=AnchorStyles.Left|AnchorStyles.Top|AnchorStyles.Right;
++  var off=Act(p,"关闭趣味规则",0,440,152,()=>Send("funOff"));
++  tips.SetToolTip(off,"关闭双方每回合玩法，重置每回合抽牌和护甲。保留强力模式。");
++  var all=Act(p,"关闭全部持续规则",164,440,172,()=>Send("fairReset"),true);
++  tips.SetToolTip(all,"包括双方强力模式、回合抽牌和护甲。");
++  var note=L(p,"关闭趣味规则会重置双方的回合抽牌和护甲。",350,440,395,34,9,dim);
++  normalControls=new Control[]{off,all,note};
++  BuildIdeas();
++  Action fit=()=>{
++   int w=Math.Max(738,p.ClientSize.Width),h=Math.Max(370,Math.Min(446,p.ClientSize.Height-92));
++   for(int i=0;i<groups.Length;i++)if(groups[i]!=null)groups[i].SetBounds(0,45,w,i<4?h:Math.Max(379,p.ClientSize.Height-50));
++   int half=(w-12)/2,row=(h-20)/3;guide.SetBounds(half+12,row+10,half,row);
++   off.Top=all.Top=note.Top=54+h;note.Width=w-350;funStatus.Width=Math.Max(0,w-736);funStatus.Visible=w>=885;
++  };
++  p.SizeChanged+=(s,e)=>fit();fit();FunGroup(0);
++ }
++
++ void Toggle(Panel p,int row,string text,string op){
++  int y=48+row*50;toggleNames[op]=L(p,text,17,y,200,35,10,white);
++  var b=Act(p,"关闭",p.Width-112,y,95,()=>{var f=players[side];Send(op,f!=null&&f[indexes[op]]=="1"?0:1);},true);
++  b.Anchor=AnchorStyles.Top|AnchorStyles.Right;toggles[op]=b;
++ }
++ ListView buffList;TextBox buffQuery;Label buffCount,buffInfo;
++ HashSet<string> buffIds=new HashSet<string>(StringComparer.Ordinal);string buffFile;
++ void BuildBuffs(){
++  var p=pages[6];buffFile=Path.Combine(folder,"buffs.tsv");
++  L(p,"搜索",0,0,46,34,9.5f,dim,true);
++  buffQuery=new TextBox{Bounds=new Rectangle(49,5,132,28),BackColor=tile,ForeColor=white,BorderStyle=BorderStyle.FixedSingle};
++  p.Controls.Add(buffQuery);buffQuery.TextChanged+=(s,e)=>ListBuffs();tips.SetToolTip(buffQuery,"搜索宝藏名、说明、来源或编号");
++  Btn(p,"随从突袭",191,0,85,34,()=>BuffPreset("LOOTA_828","DALA_731"),tile,mint);
++  Btn(p,"法术强化",282,0,85,34,()=>BuffPreset("LOOTA_824","LOOTA_825"),tile,violet);
++  Btn(p,"起手加速",373,0,85,34,()=>BuffPreset("LOOTA_801","LOOTA_804"),tile,gold);
++  Btn(p,"清空增益",464,0,85,34,ClearBuffs,tile,coral);
++  pauseBuff=Btn(p,"暂停增益",555,0,85,34,FlipBuffs,tile,mint);
++  buffCount=L(p,"",646,0,96,34,9.1f,mint,true);
++  buffList=Table(p,"状态","76","开局增益","158","来源","147","效果说明","355");
++  buffInfo=L(p,"",2,396,734,77,9.5f,dim);
++  Action fit=()=>{int w=Math.Max(730,p.ClientSize.Width),h=Math.Max(460,p.ClientSize.Height);buffList.SetBounds(0,50,w,h-125);buffList.Columns[3].Width=Math.Max(300,w-408);buffInfo.SetBounds(1,h-69,w-6,63);};
++  p.Resize+=(s,e)=>fit();fit();
++  buffList.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left){var hit=buffList.GetItemAt(e.X,e.Y);if(hit!=null)ToggleBuff(hit);}};
++  buffList.KeyDown+=(s,e)=>{if((e.KeyCode==Keys.Space||e.KeyCode==Keys.Enter)&&buffList.SelectedItems.Count==1){ToggleBuff(buffList.SelectedItems[0]);e.SuppressKeyPress=true;}};
++  buffList.SelectedIndexChanged+=(s,e)=>{if(buffList.SelectedItems.Count==1)DescribeBuff(buffList.SelectedItems[0]);};
++ }
++ void DescribeBuff(ListViewItem item){
++  var row=special[(string)item.Tag];buffInfo.Text=row[1]+"   ·   "+row[4]+"\n"+row[7];tips.SetToolTip(buffInfo,buffInfo.Text);
++ }
++ void ToggleBuff(ListViewItem item){
++  string id=(string)item.Tag;if(!buffIds.Remove(id))buffIds.Add(id);
++  item.Text=buffIds.Contains(id)?"已选":"＋";item.ForeColor=buffIds.Contains(id)?mint:white;
++  DescribeBuff(item);SaveBuffs();
++ }
++ void LoadBuffs(){
++  var lines=File.Exists(buffFile)?File.ReadAllLines(buffFile,Encoding.UTF8):new string[0];
++  buffIds=new HashSet<string>(lines.Skip(1).Where(x=>lines[0].Trim()!=""&&special.ContainsKey(x)&&special[x][8]=="被动"));
++  ListBuffs();
++ }
++ void BuffPreset(params string[] ids){
++  foreach(var id in ids)if(special.ContainsKey(id))buffIds.Add(id);
++  buffQuery.Clear();SaveBuffs();ListBuffs();
++ }
++ void ClearBuffs(){buffIds.Clear();buffQuery.Clear();SaveBuffs();ListBuffs();}
++ void SaveBuffs(){
++  string tmp=buffFile+"."+Guid.NewGuid().ToString("N")+".tmp";
++  try{
++   var lines=new[]{"all"}.Concat(buffIds.OrderBy(x=>x)).ToArray();
++   File.WriteAllLines(tmp,lines,new UTF8Encoding(false));
++   if(File.Exists(buffFile))File.Replace(tmp,buffFile,null);else File.Move(tmp,buffFile);
++   BuffCount();Report(File.Exists(PausePath)?"所选增益已保存，点击「恢复增益」后才会生效。":buffIds.Count==0?"已清空额外增益。":"已保存，所有模式从下一场开始生效。");
++  }catch(Exception ex){Warn("增益保存失败，"+ex.Message);LoadBuffs();}
++  finally{if(File.Exists(tmp))File.Delete(tmp);}
++ }
++ void BuffCount(){RefreshPause();}
++ void ListBuffs(){
++  buffList.BeginUpdate();
++  try{
++   buffList.Items.Clear();string q=buffQuery.Text.Trim();
++   foreach(var r in special.Values.Where(x=>x[8]=="被动").OrderByDescending(x=>buffIds.Contains(x[0])).ThenBy(x=>x[1])){
++    if(q!=""&&!r.Any(x=>x.IndexOf(q,StringComparison.OrdinalIgnoreCase)>=0))continue;
++    bool on=buffIds.Contains(r[0]);
++    var row=new ListViewItem(on?"已选":"＋"){Tag=r[0],ForeColor=on?mint:white,ToolTipText=r[1]+"\n"+r[4]+"\n"+r[7]};
++    row.SubItems.Add(r[1]);row.SubItems.Add(r[7].Split('、')[0]);row.SubItems.Add(r[4]);buffList.Items.Add(row);
++   }
++   BuffCount();buffInfo.Text="点一行添加或取消增益。上方三种组合每次追加两项，清空只移除本页增益。\n部分宝藏需要对应英雄或关卡机制。";
++  }finally{buffList.EndUpdate();}
++ }
++
++ void BuildPower(){
++  var a=Section(5,"持续强化",0,0,424,gold);
++  Toggle(a,0,"锁定英雄生命","lockHp");Toggle(a,1,"无限水晶","infiniteMana");Toggle(a,2,"手牌自动零费","autoFree");Toggle(a,3,"每回合回满生命","autoHeal");Toggle(a,4,"免疫疲劳伤害","noFatigue");Toggle(a,5,"自动刷新攻击 · 仅我方","autoReady");Toggle(a,6,"无限英雄技能 · 仅我方","autoPower");
++  var b=Section(5,"立即生效",1,0,424,coral);
++  Act(b,"回满英雄生命",17,48,b.Width-34,()=>Send("heal"),true).Anchor=AnchorStyles.Left|AnchorStyles.Right|AnchorStyles.Top;
++  Act(b,"全部手牌变为零费",17,98,b.Width-34,()=>Send("free"),true).Anchor=AnchorStyles.Left|AnchorStyles.Right|AnchorStyles.Top;
++  Act(b,"清空所选方的随从",17,148,b.Width-34,()=>{if(MessageBox.Show(this,"消灭"+SideName()+"场上可清除的随从？合作首领保留，亡语仍会触发。","确认清场",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)==DialogResult.Yes)Send("clear");},true).Anchor=AnchorStyles.Left|AnchorStyles.Right|AnchorStyles.Top;
++  var n=Number(b,17,203,90,1,999,5);
++  Act(b,"对所选英雄造成伤害",121,198,b.Width-138,()=>{var r=players[side];if(r!=null&&n.Value>=Int(r[3])+Int(r[5])&&MessageBox.Show(this,"此操作可能直接结束对局，继续吗？","致命伤害",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;Send("damage",(int)n.Value);},true).Anchor=AnchorStyles.Left|AnchorStyles.Right|AnchorStyles.Top;
++  L(b,"这些效果默认关闭。关掉面板后仍会持续到本局结束。英雄技能的费用需单独设置。",17,248,b.Width-34,83,10,dim).Anchor=AnchorStyles.Left|AnchorStyles.Right|AnchorStyles.Top;
++  Act(b,"重置所选方个人规则",17,350,b.Width-34,()=>Send("reset")).Anchor=AnchorStyles.Left|AnchorStyles.Right|AnchorStyles.Top;
++  L(pages[5],"单机对局照常结算胜负与奖励。建议用独立沙盒存档尝试。",2,435,720,38,9.5f,dim);
++ }
++ static void StyleTables(Control root){
++  foreach(Control c in root.Controls){
++   var t=c as ListView;
++   if(t!=null){
++    t.OwnerDraw=true;
++    t.DrawColumnHeader+=(s,e)=>{
++     using(var br=new SolidBrush(C("25394B")))e.Graphics.FillRectangle(br,e.Bounds);
++     var r=e.Bounds;r.X+=4;r.Width-=4;
++     TextRenderer.DrawText(e.Graphics,e.Header.Text,t.Font,r,dim,TextFormatFlags.VerticalCenter|TextFormatFlags.Left|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);
++    };
++    t.DrawItem+=(s,e)=>{e.DrawDefault=true;};
++    t.DrawSubItem+=(s,e)=>{e.DrawDefault=true;};
++   }else if(c is ComboBox){var cb=(ComboBox)c;cb.FlatStyle=FlatStyle.Flat;cb.BackColor=bg;cb.ForeColor=white;}
++   else StyleTables(c);
++  }
++ }
++ static int Int(string s){int n;return Int32.TryParse(s,out n)?n:0;}
++ string SideName(){return shared?"玩家 "+side:side==1?"我方":"敌方";}
++ void Render(){
++  me.Text=shared?"玩家 1":"我方";foe.Text=shared?"玩家 2":"敌方";
++  Selected(me,side==1,mint);Selected(foe,side==2,shared?mint:coral);
++  toggleNames["autoReady"].Text=shared?"自动刷新攻击":"自动刷新攻击 · 仅我方";
++  toggleNames["autoPower"].Text=shared?"无限英雄技能":"无限英雄技能 · 仅我方";
++  int onCount=0;
++  for(int i=0;i<6;i++){
++   bool enabled=(season&(1<<i))!=0;var chip=seasonSwitch[i];
++   chip.Text=enabled?"已开启  ·  点此关闭":"开启规则";Selected(chip,enabled,mint);if(enabled)onCount++;
++  }
++  funStatus.Text=funIndex>=4?"可离线设置":!ready?"可先浏览":"已开启  "+onCount+" / 6";
++
++  me.Visible=foe.Visible=tab!=2&&tab!=6&&!(tab==4&&funIndex>=4);
++  status.ForeColor=ready?mint:online?gold:dim;
++  status.Text=tab==4&&funIndex>=4?(funIndex==6?"创意套牌   ·   可直接打开":"单机标准 / 狂野   ·   预约挑战"):tab==6?"全模式   ·   不占牌库位置":tab==2?"独立套牌   ·   自动保存":!online?"等待启动游戏":(gameMode.Length==0?"":gameMode+"   ·   ")+phase+(turn>0?"   ·   第 "+turn+" 回合":"");
++  var r=players[side];ShowNumbers(r);
++  string s=tab==4&&funIndex>=4?(funIndex==6?"查看打法与牌表，点「打开套牌」进入跨职业组牌。":"选好后预约下一场，已进行的对局不受影响。"):tab==6?"已有的同一张宝藏不会重复添加。固定剧情关卡使用章节自己的牌组。":tab==2?"切换套牌不会影响当前对局。固定剧情关卡使用章节自己的牌组。":!online?"通过单机炉石启动器进入对局。跨职业组牌可以离线使用。":r==null?"请先开始战斗并完成换牌。冒险选关、组牌和交接期间可浏览玩法。":SideName()+"   "+r[2]+"     生命 "+r[3]+"/"+r[4]+"     护甲 "+r[5]+"     水晶 "+r[6]+"/"+r[7]+"     手牌 "+r[9]+"     牌库 "+r[8]+"     疲劳 "+r[10];
++  stats.Text=s;tips.SetToolTip(stats,s);
++  mode.Text=tab==6?(File.Exists(PausePath)?"增益已暂停，选项仍保留":"开局增益  ·  自动保存"):tab==2?"下局使用已启用的套牌":tab!=2 && online && shared && boss!=""?"首领   "+boss:online && activeDeck.Length>0 && tab!=2?activeDeck:tab!=2&&online&&gameMode!=""&&gameMode!="标准"?"本局沿用游戏套牌":deckMsg;tips.SetToolTip(mode,mode.Text);
++  foreach(var a in actions)a.Enabled=ready&&pending=="";LimitActions();if(tab==7)PowerButtons();
++  int cnt=0;
++  foreach(var pair in toggles){
++   var b=pair.Value;
++   bool on=r!=null && r.Length>indexes[pair.Key] && r[indexes[pair.Key]]=="1";if(on)cnt++;
++   b.Text=on?"已开启":"已关闭";b.fill=on?gold:C("303B48");b.ink=on?bg:dim;b.Invalidate();
++   if(!shared&&side==2&&(pair.Key=="autoPower"||pair.Key=="autoReady"))b.Enabled=false;
++  }
++  ruleText.Text=r==null?"-1 恢复默认抽牌，0 跳过自然抽牌。":"当前每回合   抽牌 "+(r[11]=="-1"?"默认":r[11]+" 张")+"   ·   护甲 +"+r[15];
++  activeLabel.Text="强力模式   "+(cnt==0?"未开启":cnt+" 项生效")+"    ·    仅对当前对局有效";
++ }
++ static string ReadState(string path){
++  // Retry the brief sharing gap during atomic publication. Start the wait
++  // budget on the first conflict. A delayed first open is not a retry.
++  System.Diagnostics.Stopwatch wait=null;
++  for(int i=0;;i++){
++   try{
++    using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete))
++    using(var reader=new StreamReader(f,Encoding.UTF8))return reader.ReadToEnd();
++   }catch(IOException ex){
++    int code=ex.HResult & 0xffff;
++    if(code!=2 && code!=32 && code!=33)throw;
++    if(wait==null)wait=System.Diagnostics.Stopwatch.StartNew();
++    else if(i>=128 && wait.ElapsedMilliseconds>=160)throw;
++    // Prefer short bursts of yielded attempts. Sleeping on each try can line
++    // up with consecutive ReplaceFile calls on a coarse Windows timer.
++    // FileShare.Write stays off so an in-place copy is never read halfway.
++    if((i&31)==31)Thread.Sleep(1);else Thread.Yield();
++   }
++  }
++ }
++ void RefreshState(){
++  try{
++
++   var data=Path.Combine(folder,"cards.tsv");var stamp=File.GetLastWriteTimeUtc(data);
++   if(File.Exists(data)&&stamp!=catalogStamp){
++    catalog.Clear();foreach(string line in File.ReadLines(data,Encoding.UTF8)){var row=line.Split('\t');if(row.Length>=7)catalog[row[0]]=row;}
++    catalogStamp=stamp;specialStamp=DateTime.MinValue;ReloadLibraryFilters();Filter();deck.Reload();
++   }
++   string extra=Path.Combine(folder,"treasure-cards.tsv");var es=File.GetLastWriteTimeUtc(extra);
++   if(File.Exists(extra)&&specialStamp!=es){
++    var loaded=new Dictionary<string,string[]>(StringComparer.Ordinal);
++    foreach(string line in File.ReadLines(extra,Encoding.UTF8)){var row=line.Split('\t');if(row.Length<10||row[8]=="图鉴"||ModifierTreasureList.Removed(row[0]))continue;
++     Specials.Decorate(row);if(row[6]=="主动宝藏"||row[6]=="被动宝藏"||row[6]=="签名宝藏"||Specials.Visible(row[0],row[6],row[8]))loaded[row[0]]=row;
++     else if(row[0].StartsWith("VAN_")&&row[6]=="其他收藏牌"&&row[8]=="可用"){string[] original;row[6]=catalog.TryGetValue(row[0].Substring(4),out original)?original[6]:"经典版本";catalog[row[0]]=row;}
++    }
++    special=loaded;specialStamp=es;filtering=true;string group=category.Text;category.Items.Clear();category.Items.Add("全部分类");
++    foreach(var label in VisibleSpecials().Select(x=>x[6]).Distinct().OrderBy(x=>x.Contains("宝藏")?0:1).ThenBy(x=>x))category.Items.Add(label);
++    category.SelectedIndex=category.Items.Contains(group)?category.Items.IndexOf(group):0;filtering=false;
++    ReloadLibraryFilters();Filter();deck.Reload();if(tab==6)LoadBuffs();
++   }
++   if(tab==7)LoadPowers();
++   string setPath=Path.Combine(folder,"sets.tsv");var ss=File.GetLastWriteTimeUtc(setPath);
++   if(ss!=setStamp){setNames=CardFilters.LoadSets(folder);setStamp=ss;ReloadLibraryFilters();Filter();deck.Reload();}
++   var df=Path.Combine(folder,"deck.tsv");var ds=File.GetLastWriteTimeUtc(df);
++   if(ds!=deckStamp){
++    var line=File.Exists(df)?File.ReadLines(df,Encoding.UTF8).FirstOrDefault():null;
++    var f=(line??"").Split('\t');deckMsg=f.Length>=3&&f[0]=="V2"?"下局 · "+f[1]:"普通套牌";deckStamp=ds;
++   }
++   var path=Path.Combine(folder,"state.txt");
++   online=File.Exists(path)&&(preview||DateTime.UtcNow-File.GetLastWriteTimeUtc(path)<TimeSpan.FromSeconds(5));
++   if(online){
++    string t=ReadState(path);
++    if(raw!=t){
++     string[] lines=t.Split(new[]{'\n'},StringSplitOptions.RemoveEmptyEntries);string[] h=lines[0].TrimEnd('\r').Split('\t');
++     if(h.Length<7||h[0]!="S")throw new IOException("等待同步");
++     bool co=h.Length>10&&h[10]=="1";int nextSeat=co&&h[9]=="2"?2:1;
++     gameMode=h.Length>8?h[8]:"";boss=h.Length>11?h[11]:"";season=h.Length>12?Int(h[12]):0;
++     if(match!=h[1]){lastPlayer="";
++      if(co && shared && nextSeat!=seat)Report("已切到玩家 "+nextSeat+"，本局规则保留。");
++      else if(h[1]=="-" && match!=""&&match!="-")Report("对局结束，持续规则已关闭。");
++      else if(h[1]!="-" && gameMode!="")Report("已接入"+gameMode+"。"+(co?"交接后自动切换到当前玩家。":"出牌阶段可以操作。"));
++      side=nextSeat;
++      match=h[1];pending="";units.SelectedItems.Clear();
++     }
++     shared=co;seat=nextSeat;turn=Int(h[2]);advertised=h[3]=="1";phase=h[4];activeDeck=h.Length>7?h[7]:"";
++     if(phase=="游戏已关闭")online=false;
++     if(pending!=""&&h[5]==pending){pending="";lastPlayer="";Report(h[6]);}
++     Array.Clear(players,0,3);items.Clear();
++     foreach(var line in lines.Skip(1)){string[] f=line.TrimEnd('\r').Split('\t');if(f.Length<2)continue;int n=Int(f[1]);if(n<1||n>2)continue;
++      if(f[0]=="P"&&f.Length>=20)players[n]=f;if(f[0]=="C"&&f.Length>=10)items.Add(f);}
++     raw=t;RenderUnits();
++    }
++    if(phase=="游戏已关闭")online=false;
++   }
++   if(!online && raw!=""){raw="";lastPlayer="";match="";shared=false;gameMode=boss="";season=0;side=seat=1;items.Clear();Array.Clear(players,0,3);advertised=false;pending="";RenderUnits();}
++   if(pending!="" && (DateTime.UtcNow-submitted).TotalSeconds>7 && !File.Exists(Path.Combine(folder,"command.txt"))){pending="";Warn("未收到回执，请先核对游戏状态。");}
++   ready=online&&advertised&&players[1]!=null&&players[2]!=null;
++   Render();
++  }catch(IOException){ready=false;Render();}catch(Exception e){ready=false;Warn("等待数据同步 · "+e.Message);Render();}
++ }
++ void Send(string op,int value=0,int entity=0,string card="-"){
++  var old=match;int beforeSide=side;RefreshState();if(!ready||old!=match||side!=beforeSide)throw new Exception("牌桌状态已变化，请确认当前玩家并在出牌阶段操作。");
++  if(pending!="")throw new Exception("请等待上一项操作完成。");
++  var target=Path.Combine(folder,"command.txt");if(File.Exists(target))throw new Exception("游戏正在处理上一项操作。");
++  var id=Guid.NewGuid().ToString("N");var tmp=target+"."+id+".tmp";
++  var line=String.Join("\t",new[]{id,match,side.ToString(),op,value.ToString(),entity.ToString(),card});
++  File.WriteAllText(tmp,line+"\n",new UTF8Encoding(false));try{File.Move(tmp,target);}finally{if(File.Exists(tmp))File.Delete(tmp);}
++  pending=id;submitted=DateTime.UtcNow;Report("等待游戏确认…");Render();
++ }
++ protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);if(!preview&&!RegisterHotKey(Handle,Key,0x4000,0x77)&&foot!=null)Warn("F8 已被占用，可用任务栏切换。");}
++ protected override void OnHandleDestroyed(EventArgs e){if(!preview)UnregisterHotKey(Handle,Key);base.OnHandleDestroyed(e);}
++ protected override void WndProc(ref Message m){if(m.Msg==0x312&&m.WParam.ToInt32()==Key){if(Visible && WindowState!=FormWindowState.Minimized)Hide();else{RefreshState();Show();WindowState=FormWindowState.Normal;Activate();}return;}base.WndProc(ref m);}
++ protected override void Dispose(bool disposing){if(disposing){if(timer!=null)timer.Dispose();tips.Dispose();}base.Dispose(disposing);}
++ [STAThread]static void Main(){
++  bool first;using(var mutex=new Mutex(true,"Local\\SoloStoneDuelStudio2",out first)){
++   if(!first){MessageBox.Show("对局工坊已在运行，按 F8 可显示或隐藏。","单机炉石");return;}
++   Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
++   try {
++    string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SoloStone");
++    string json=File.ReadAllText(Path.Combine(root,"install.json"),Encoding.UTF8);
++    var record=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<Dictionary<string,object>>(json);
++    string client=Path.GetFullPath((string)record["clientPath"]), identity=(string)record["installId"];
++    Guid uid;
++    if(!Guid.TryParseExact(identity,"N",out uid) ||
++        !string.Equals(Path.GetFullPath((string)record["root"]).TrimEnd('\\'),Path.GetFullPath(root).TrimEnd('\\'),StringComparison.OrdinalIgnoreCase) ||
++        File.ReadAllText(Path.Combine(root,"app",".solostone-app")).Trim()!=identity ||
++        File.ReadAllText(Path.Combine(client,".solostone-client")).Trim()!=identity)throw new InvalidDataException("离线副本标识不一致。");
++    string dir=Path.Combine(client,"BepInEx","config","SoloPanel");
++    if(!File.Exists(Path.Combine(dir,"display.tsv")) || !File.Exists(Path.Combine(dir,"catalog27.tsv")) ||
++       !File.Exists(Path.Combine(client,"BepInEx","plugins","DuelPanel.dll")))throw new FileNotFoundException("请先完整安装工坊补丁。");
++    Application.Run(new Studio(dir));GC.KeepAlive(mutex);
++   }catch(Exception e){MessageBox.Show("对局工坊无法打开。请检查离线安装记录。\r\n"+e.Message,"工坊 1.1");}
++  }
++ }
++}
++
++
++
++
++
++
+
+diff --git a/src/workshop/panel/Workshop.cs b/src/workshop/panel/Workshop.cs
+new file mode 100644
+--- /dev/null
++++ b/src/workshop/panel/Workshop.cs
+@@ -0,0 +1,248 @@
++using System;
++using System.IO;
++using System.Text;
++using System.Drawing;
++using System.Linq;
++using System.Collections.Generic;
++using System.Windows.Forms;
++
++partial class Studio {
++ int funIndex;
++ Control[] normalControls;
++ Chip pauseBuff;
++ string PausePath {get{return Path.Combine(folder,"buff.pause");}}
++ void FlipBuffs(){
++  bool paused=File.Exists(PausePath);
++  if(paused)File.Delete(PausePath);else File.WriteAllText(PausePath,"paused\n");
++  BuffCount();Render();Report(paused?"已恢复所选增益，从下一场生效。":"已暂停额外增益，保留全部选择。");
++ }
++ void RefreshPause(){
++  bool paused=File.Exists(PausePath);pauseBuff.Text=paused?"恢复增益":"暂停增益";
++  pauseBuff.ink=paused?gold:mint;pauseBuff.Invalidate();
++  buffCount.Text=paused?"暂停 · "+buffIds.Count+" 项":buffIds.Count==0?"未开启":"已选 "+buffIds.Count+" 项";
++  buffCount.ForeColor=paused?gold:mint;
++ }
++ readonly WorkshopEvent[] choice=new WorkshopEvent[2];
++ readonly Label[] eventTitle=new Label[2],eventInfo=new Label[2],eventTip=new Label[2],eventMeta=new Label[2],eventState=new Label[2];
++ readonly Dictionary<WorkshopEvent,Chip> eventTiles=new Dictionary<WorkshopEvent,Chip>();
++ readonly Chip[] eventStart=new Chip[2],eventCancel=new Chip[2];
++ readonly Label[] chapters=new Label[2];
++ Chip routeButton;
++ void ChangeChapter(int idx,int delta){
++  int count=idx==0?4:2;
++  int pos=(choice[idx].Chapter+delta+count)%count;
++  PickEvent(idx,WorkshopEvent.All.First(e=>e.Boss==(idx==0)&&e.Chapter==pos));
++ }
++ DateTime nextCheck;
++ void BuildEvent(int idx){
++  var p=groups[idx+4];var rows=WorkshopEvent.All.Where(o=>o.Boss==(idx==0)).ToArray();
++  var grid=Box(p,0,0,305,p.Height,rail);
++  var prev=Btn(grid,"‹",12,10,35,32,()=>ChangeChapter(idx,-1),tile,mint);
++  var forward=Btn(grid,"›",248,10,35,32,()=>ChangeChapter(idx,1),tile,mint);
++  var head=chapters[idx]=L(grid,"",50,9,192,34,10.2f,mint,true);head.TextAlign=ContentAlignment.MiddleCenter;
++  foreach(var e in rows){var entry=e;eventTiles[e]=Btn(grid,"",0,0,0,40,()=>PickEvent(idx,entry),tile,dim);}
++  var info=Box(p,318,0,p.Width-318,p.Height,tile);
++  eventTitle[idx]=L(info,"",18,12,360,37,15,white,true);
++  eventMeta[idx]=L(info,"",19,51,360,24,9.3f,gold,true);
++  eventInfo[idx]=L(info,"",19,78,360,65,10,white);
++  eventTip[idx]=L(info,"",19,143,360,65,9.6f,mint);
++  var state=eventState[idx]=L(info,"",19,215,360,26,9.4f,gold,true);
++  var warning=L(info,idx==0?"进入单机标准或狂野开战。连战胜后自动约下一关，独立试战仅生效一局。":"在单机标准或狂野开战，规则仅生效一局。其他模式保留预约。",19,243,360,48,9,dim);
++  var start=eventStart[idx]=Btn(info,"预约下一场",18,295,145,37,()=>QueueEvent(choice[idx]),mint,bg);
++  var cancel=eventCancel[idx]=Btn(info,"取消预约",174,295,126,37,()=>QueueEvent(null),rail,dim);
++  if(idx==0)routeButton=Btn(info,"本章连战",0,295,100,37,()=>QueueRoute(),tile,mint);
++  Action fit=()=>{
++   int w=p.Width,h=p.Height,split=Math.Max(294,Math.Min(360,w*39/100));
++   grid.SetBounds(0,0,split,h);info.SetBounds(split+12,0,w-split-12,h);
++   head.Width=split-100;forward.Left=split-47;int row=(h-68)/4;for(int i=0;i<rows.Length;i++){
++    int cw=(split-32)/2;eventTiles[rows[i]].SetBounds(12+i%2*(cw+8),52+i%8/2*row,cw,row-8);
++   }
++   foreach(var item in new Label[]{eventTitle[idx],eventMeta[idx],eventInfo[idx],eventTip[idx],state,warning})item.Width=info.Width-38;
++   int dy=Math.Max(0,h-370);
++   eventInfo[idx].Height=64+dy/3;eventTip[idx].Top=147+dy/3;eventTip[idx].Height=62+dy/3;
++   state.Top=h-149;warning.Top=h-118;start.Top=cancel.Top=h-56;
++   int third=(info.Width-52)/3;
++   if(idx==0){
++    start.Width=third;routeButton.SetBounds(26+third,h-56,third,37);cancel.SetBounds(34+2*third,h-56,third,37);
++   }
++  };
++  p.SizeChanged+=(s,e)=>fit();fit();var pending=WorkshopEvent.Next(folder);choice[idx]=pending!=null&&pending.Boss==(idx==0)?pending:rows[0];
++ }
++ void PickEvent(int idx,WorkshopEvent e){
++  choice[idx]=e;RefreshEvents();
++ }
++ void RefreshEvents(){
++  if(funIndex!=4&&funIndex!=5)return;
++  int idx=funIndex-4;var e=choice[idx];if(e==null)return;
++  var pending=WorkshopEvent.Next(folder);
++  var path=Path.Combine(folder,"challenge.wins");
++  var wins=new HashSet<string>(File.Exists(path)?File.ReadAllLines(path):new string[0]);
++  chapters[idx].Text=e.Trial?e.BookName:(idx==0?"第 "+(e.Chapter+1)+" 章  ·  ": (e.Chapter+1)+" / 2   ")+e.BookName;
++  foreach(var pair in eventTiles.Where(t=>t.Key.Boss==e.Boss)){
++   var t=pair.Key;pair.Value.Visible=t.Chapter==e.Chapter;if(t.Chapter!=e.Chapter)continue;string text=(wins.Contains(t.Key)?"✓ ":t.Trial?"":t.Key.Substring(1)+"  ")+t.Title;
++   if(pair.Value.Text!=text)pair.Value.Text=text;
++   Selected(pair.Value,t==e,t.Boss?mint:gold);
++  }
++  eventTitle[idx].Text=e.Title;
++  eventMeta[idx].Text=e.Trial?"独立试战   /   双方使用关卡套牌":(e.Boss?"第 "+e.Key.Substring(1)+" 关   /   我方沿用出战套牌":e.Cards!=""?"双方临时换上乱斗套牌":"沿用我方出战套牌")+"    ·    本章 "+WorkshopEvent.All.Count(t=>t.Boss==e.Boss&&t.Chapter==e.Chapter&&wins.Contains(t.Key))+" / 8";
++  eventInfo[idx].Text=e.Rule;eventTip[idx].Text="小提示　"+e.Hint;
++  bool route=pending!=null&&pending.InRoute(folder);
++  eventState[idx].Text=pending==null?"当前没有预约":(route?"连战中  ·  ":"已约下场  ·  ")+pending.Title;
++  if(idx==0){routeButton.Visible=!e.Trial;routeButton.Text=pending==e&&route?"已开连战":"本章连战";routeButton.Enabled=pending!=e||!route;}
++  eventStart[idx].Text=pending==e&&!route?"已预约":idx==0?"单场预约":pending==null?"预约下一场":"改约这一场";
++  eventStart[idx].Enabled=pending!=e||route;eventCancel[idx].Enabled=pending!=null;
++  nextCheck=DateTime.UtcNow.AddSeconds(2);
++ }
++ void QueueRoute(){
++  try{WorkshopEvent.Plan(folder,choice[0],true);Report("本章连战已开，获胜后自动预约下一关。可随时取消。");RefreshEvents();}
++  catch(IOException){Report("预约文件正在更新，请稍后重试。");}
++ }
++ void QueueEvent(WorkshopEvent selected){
++  try{WorkshopEvent.Plan(folder,selected,false);Report(selected==null?"预约已取消，当前对局不受影响。":"已预约「"+selected.Title+"」，进入单机标准或狂野开战。");RefreshEvents();}
++  catch(IOException){Report("预约文件正在更新，请稍后重试。");}
++ }
++ readonly List<string[]> ideas=new List<string[]>();
++ DateTime ideasStamp=DateTime.MinValue;
++ ComboBox ideaCategory;TextBox ideaSearch,ideaDetail;ListView ideaList;Label ideaTitle,ideaKeys,ideaSummary;
++ Chip ideaCopy;string[] idea;
++ void BuildIdeas(){
++  var p=groups[6];var l=Box(p,0,0,297,p.Height,rail);var r=Box(p,309,0,p.Width-309,p.Height,tile);
++  ideaCategory=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Bounds=new Rectangle(10,10,103,30),BackColor=bg,ForeColor=white};
++  ideaCategory.Items.AddRange(new[]{"全部玩法","为你推荐","经营","养成","折磨","奇招","纯普通牌","快攻","中速","慢速","强力","怪招","新牌"});ideaCategory.SelectedIndex=0;
++  ideaSearch=new TextBox{Bounds=new Rectangle(122,11,164,30),BackColor=bg,ForeColor=white,BorderStyle=BorderStyle.FixedSingle};
++  tips.SetToolTip(ideaSearch,"搜索套牌名、核心卡或玩法");l.Controls.Add(ideaCategory);l.Controls.Add(ideaSearch);
++  ideaList=Table(l,"玩法","65","套牌","185","张数","45");
++  ideaList.Anchor=AnchorStyles.Top|AnchorStyles.Left;
++  ideaList.SelectedIndexChanged+=(s,e)=>{if(ideaList.SelectedItems.Count>0)ShowIdea((string[])ideaList.SelectedItems[0].Tag);};
++  ideaCategory.SelectedIndexChanged+=(s,e)=>FilterIdeas();ideaSearch.TextChanged+=(s,e)=>FilterIdeas();
++  ideaTitle=L(r,"",16,12,360,36,13,white,true);ideaKeys=L(r,"",17,50,360,29,9.5f,gold,true);
++  ideaSummary=L(r,"",17,78,360,24,9.1f,dim,true);
++  ideaDetail=new TextBox{ReadOnly=true,Multiline=true,WordWrap=true,ScrollBars=ScrollBars.Vertical,BorderStyle=BorderStyle.None,BackColor=tile,ForeColor=white,Font=F(9.5f)};
++  r.Controls.Add(ideaDetail);
++  ideaCopy=Btn(r,"打开或复制套牌",17,300,150,37,OpenIdea,mint,bg);
++  var see=Btn(r,"放大查看",178,300,115,37,ViewRecipe,rail,dim);
++  var note=L(r,"说明与增益仅作推荐，不会自动写入牌堆。",17,340,350,24,9,dim);
++  Action fit=()=>{
++   int h=p.Height,w=p.Width,a=Math.Max(292,Math.Min(360,w*38/100));
++   l.SetBounds(0,0,a,h);r.SetBounds(a+12,0,w-a-12,h);ideaSearch.Width=a-133;
++   ideaList.SetBounds(8,48,a-16,h-56);ideaList.Columns[1].Width=a-121;
++   foreach(var label in new[]{ideaTitle,ideaKeys,note,ideaSummary})label.Width=r.Width-34;
++   ideaDetail.SetBounds(17,108,Math.Max(100,r.Width-34),Math.Max(100,h-205));
++   ideaCopy.Top=see.Top=h-83;note.Top=h-36;
++  };
++  p.SizeChanged+=(s,e)=>fit();fit();
++ }
++ void LoadIdeas(){
++  string path=Path.Combine(folder,"ideas.tsv");
++  DateTime stamp=File.Exists(path)?File.GetLastWriteTimeUtc(path):DateTime.MinValue;
++  if(stamp!=ideasStamp || ideas.Count==0){
++   ideas.Clear();
++   if(File.Exists(path))foreach(var row in File.ReadLines(path,Encoding.UTF8).Select(x=>x.Split('\t')).Where(t=>t.Length==9||t.Length==12))ideas.Add(row);
++   ideasStamp=stamp;
++   string previous=ideaCategory.Text;
++   ideaCategory.Items.Clear();ideaCategory.Items.Add("全部玩法");
++   foreach(var category in ideas.Select(row=>row[1]).Distinct())ideaCategory.Items.Add(category);
++   if(ideas.Any(row=>row.Length==9))ideaCategory.Items.Add("为你推荐");
++   if(ideas.Any(row=>TreasureCount(row)==0))ideaCategory.Items.Add("纯普通牌");
++   ideaCategory.SelectedIndex=Math.Max(0,ideaCategory.Items.IndexOf(previous));
++  }
++  FilterIdeas();
++ }
++ void OpenIdeasForDeck(string current){
++  ShowPage(4);FunGroup(6);
++  ideaCategory.SelectedIndex=0;
++  string name=IdeaDeckName(current);
++  ideaSearch.Text=ideas.Any(row=>string.Equals(IdeaDeckName(row[2]),name,StringComparison.OrdinalIgnoreCase))?name:"";
++  if(ideaSearch.Text.Length==0)Report("可浏览玩法，再打开或复制套牌。开局增益和英雄技能建议需要单独设置。");
++ }
++ static string IdeaDeckName(string title){
++  if(string.IsNullOrWhiteSpace(title))return "";
++  title=title.Trim();int i=0;
++  while(i<title.Length && char.IsDigit(title[i]))i++;
++  return i>0 && i<title.Length && title[i]==' ' ? title.Substring(i+1) : title;
++ }
++ static string IdeaFileName(string[] row){return IdeaDeckName(row[2]);}
++ static readonly HashSet<string> recommended=new HashSet<string>("05 07 13 19 20 21 27 28 29 30 35 40 41 43 45 46 50 53 54 56 57 60".Split(' '));
++ int TreasureCount(string[] row){
++  return row[7].Split(' ').Where(x=>special.ContainsKey(x.Split(':')[0])).Sum(x=>int.Parse(x.Split(':')[1]));
++ }
++ bool FitsIdea(string[] row){
++  switch(ideaCategory.Text){
++   case "全部玩法":return true;
++   case "为你推荐":return row.Length==12||recommended.Contains(row[0]);
++   case "纯普通牌":return TreasureCount(row)==0;
++   case "强力":return row[1]=="强力"||row.Length==9&&new[]{"41","43","45","47","50","54","55","56"}.Contains(row[0]);
++   default:return row[1]==ideaCategory.Text;
++  }
++ }
++ bool MatchIdea(string[] row,string query){
++  if(query.Length==0)return true;
++  int n;
++  if(Int32.TryParse(query.TrimStart('#'),out n)&&row.Length==9)return Int32.Parse(row[0])==n;
++  return row.Any(f=>f.IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0);
++ }
++ void FilterIdeas(){
++  string q=ideaSearch.Text.Trim();
++  var was=idea;ideaList.BeginUpdate();ideaList.Items.Clear();
++  foreach(var r in ideas.Where(t=>FitsIdea(t)&&MatchIdea(t,q))){
++   var it=new ListViewItem(new[]{r[1],IdeaFileName(r),r[3]}){Tag=r,ToolTipText=r[4],ForeColor=r[1]=="强力"?gold:r.Length==12?mint:white};
++   ideaList.Items.Add(it);
++  }
++  ideaList.EndUpdate();
++  if(ideaList.Items.Count>0){var keep=ideaList.Items.Cast<ListViewItem>().FirstOrDefault(v=>v.Tag==was)??ideaList.Items[0];keep.Selected=true;keep.EnsureVisible();ShowIdea((string[])keep.Tag);}else ShowIdea(null);
++ }
++ void ShowIdea(string[] entry){
++  idea=entry;ideaTitle.Text=entry==null?"没有匹配的套牌":IdeaFileName(entry);
++  ideaKeys.Text=entry==null?"":entry[1]+"  ·  "+entry[3]+" 张  ·  "+entry[4];
++  if(entry!=null){
++   int n=TreasureCount(entry);ideaSummary.Text=n==0?"纯普通牌":"含 "+n+" 张主动或签名宝藏";
++   ideaDetail.Text=IdeaDetails(entry);
++  }else{ideaDetail.Text="试试只留一个关键词。";ideaSummary.Text="";}
++  tips.SetToolTip(ideaKeys,ideaKeys.Text);
++  ideaCopy.Enabled=entry!=null;
++  ideaCopy.Text=entry!=null&&HasIdea(entry)?"打开套牌":"复制为新套牌";
++ }
++ static string IdeaDetails(string[] row){
++  string br=Environment.NewLine;
++  return "玩法"+br+row[5]+br+br+
++    "留牌与顺序"+br+row[6]+br+br+
++    "开局增益建议（单独设置）"+br+(row.Length==12&&row[9].Length>0?row[9]:"无建议")+br+br+
++    "英雄技能建议（单独设置）"+br+(row.Length==12&&row[10].Length>0?row[10]:"无建议")+br+br+
++    "可选变招"+br+(row.Length==12&&row[11].Length>0?row[11]:"按牌局调整")+br+br+
++    "完整牌表"+br+row[8].Replace(" | ",br);
++ }
++ void ViewRecipe(){
++  if(idea==null)return;
++  using(var view=new Form{Text=IdeaFileName(idea)+"  ·  "+idea[3]+" 张",ClientSize=new Size(600,580),BackColor=bg,ForeColor=white,StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false,ShowInTaskbar=false}){
++   var text=new TextBox{ReadOnly=true,Multiline=true,WordWrap=true,ScrollBars=ScrollBars.Vertical,Dock=DockStyle.Fill,BorderStyle=BorderStyle.None,BackColor=tile,ForeColor=white,Font=F(10),Text=IdeaDetails(idea)};
++   view.Padding=new Padding(16);view.Controls.Add(text);text.Select(0,0);view.ShowDialog(this);
++  }
++ }
++ bool HasIdea(string[] entry){return File.Exists(Path.Combine(folder,"Decks",IdeaFileName(entry)+".tsv"));}
++ void OpenIdea(){
++  if(idea==null)return;
++  var row=idea;string title=IdeaFileName(row);
++  if(!HasIdea(row))CopyIdea();
++  if(!HasIdea(row))return;
++  ShowPage(2);deck.OpenNamed(title);
++ }
++ void CopyIdea(){
++  if(idea==null)return;
++  string name=IdeaFileName(idea);int count=0;
++  if(name.Length>50||name.IndexOfAny(Path.GetInvalidFileNameChars())>=0)throw new Exception("套牌名称无效");
++  string dir=Path.Combine(folder,"Decks");Directory.CreateDirectory(dir);
++  string path=Path.Combine(dir,name+".tsv");
++  if(File.Exists(path)){Warn("已有同名套牌，保留你的版本。可在自由组牌中复制或改名。");return;}
++  var rows=new List<string>();foreach(var pair in idea[7].Split(' ')){
++   var pieces=pair.Split(':');int n;string[] card;
++   if(pieces.Length!=2||!int.TryParse(pieces[1],out n)||n<1||n>99||(!catalog.ContainsKey(pieces[0])&&(!special.TryGetValue(pieces[0],out card)||card[8]!="可用")))throw new Exception("缺少可抽取卡牌 "+pieces[0]+"，请检查游戏卡库。");
++   rows.Add(pieces[0]+"\t"+n);count+=n;
++  }
++  if(count<5||count>99||count.ToString()!=idea[3])throw new Exception("牌表数量不符");
++  rows.Insert(0,"V2\t"+name+"\t"+count);
++  string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
++  try{File.WriteAllLines(tmp,rows,new UTF8Encoding(false));File.Move(tmp,path);}
++  finally{if(File.Exists(tmp))File.Delete(tmp);}
++  deck.RefreshChoices();Report("已复制「"+name+"」。到自由组牌中选择即可编辑或启用，原出战套牌未变。");
++ }
++}
+
+diff --git a/src/workshop/save-editor/SoloStoneTrainer.cs b/src/workshop/save-editor/SoloStoneTrainer.cs
+new file mode 100644
+--- /dev/null
++++ b/src/workshop/save-editor/SoloStoneTrainer.cs
+@@ -0,0 +1,57 @@
++using System;
++using System.IO;
++using System.Linq;
++using System.Xml;
++using System.Drawing;
++using System.Windows.Forms;
++using System.Diagnostics;
++using System.Collections.Generic;
++using System.Globalization;
++
++class SoloStoneTrainer : Form {
++ string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SoloStone","saves");
++ ComboBox slots=new ComboBox(), packs=new ComboBox(), backups=new ComboBox(), difficulty=new ComboBox(), pace=new ComboBox();
++ NumericUpDown gold=new NumericUpDown(), dust=new NumericUpDown(), count=new NumericUpDown();
++ CheckBox infiniteGold=new CheckBox(),infiniteDust=new CheckBox();
++ Label note=new Label(); string id,profile,options,profileHash,optionsHash; XmlDocument data,opts; bool valid,loading; Dictionary<string,decimal> editedPacks=new Dictionary<string,decimal>();
++ static readonly string[] PaceIds={"relaxed-6x","standard-2x","grinder","retail"};
++ static readonly string[] PaceLabels={"休闲　6 倍对战奖励，3 倍职业经验","标准　2 倍对战奖励和职业经验","耐力挑战　0.75 倍对战奖励和职业经验","正式服节奏　0.4 倍对战奖励和职业经验"};
++ static readonly string[] DifficultyIds={"easy","medium","hard"};
++ static readonly string[] DifficultyLabels={"简单","普通","困难"};
++ static readonly Dictionary<string,string> PackNames=new Dictionary<string,string>{{"LEGACY","旧版卡包"},{"STANDARD","标准卡包"},{"EMERALD_DREAM","漫游翡翠梦境"},{"THE_LOST_CITY","安戈洛龟途"},{"TIME_TRAVEL","穿越时间流"},{"CATACLYSM","大地的裂变"},{"ESCAPEFROM_VIOLET_HOLD","逃离紫罗兰监狱"}};
++ class Pack {public string Id,Name;public override string ToString(){return Name;}}
++ static string Hash(string path){using(var sha=System.Security.Cryptography.SHA256.Create())using(var f=File.OpenRead(path))return Convert.ToBase64String(sha.ComputeHash(f));}
++ static string Get(XmlNode node,string name) { var x=node.SelectSingleNode(name); return x==null?"":x.InnerText; }
++ static void Put(XmlNode node,string name,string value) { var x=node.SelectSingleNode(name); if(x==null) throw new Exception("存档缺少字段 "+name); x.InnerText=value; }
++ static XmlDocument Read(string file,string expected) { var x=new XmlDocument(); x.PreserveWhitespace=true; x.XmlResolver=null; using(var r=XmlReader.Create(file,new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null}))x.Load(r); if(x.DocumentElement.Name!=expected)throw new Exception("存档格式不符");return x; }
++ static bool Running(){return Process.GetProcessesByName("Hearthstone").Length>0||Process.GetProcessesByName("SoloStone").Length>0;}
++ static void Atomic(XmlDocument x,string path) {string tmp=path+".trainer.tmp"; using(var w=XmlWriter.Create(tmp,new XmlWriterSettings{Encoding=new System.Text.UTF8Encoding(false),Indent=true}))x.Save(w); Read(tmp,x.DocumentElement.Name); if(File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);}
++ static NumericUpDown Number(decimal max) {return new NumericUpDown{Minimum=0,Maximum=max,ThousandsSeparator=true,Width=165};}
++ void Row(Control c,string label,int y) {Controls.Add(new Label{Text=label,Left=20,Top=y+5,Width=120});c.Left=150;c.Top=y;c.Width=230;Controls.Add(c);}
++ Button Button(string label,int x,int y,Action action){var b=new Button{Text=label,Left=x,Top=y,Width=145,Height=35};b.Click+=(s,e)=>{try{action();}catch(Exception ex){MessageBox.Show(ex.Message,"操作失败",MessageBoxButtons.OK,MessageBoxIcon.Error);}};Controls.Add(b);return b;}
++ public SoloStoneTrainer(){Text="单机炉石修改器";Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);Font=new Font("Microsoft YaHei UI",10);ClientSize=new Size(700,665);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
++ Row(slots,"本地存档",20);slots.Width=380;slots.DropDownStyle=ComboBoxStyle.DropDownList;slots.SelectedIndexChanged+=(s,e)=>{try{LoadSlot();}catch(Exception ex){MessageBox.Show(ex.Message,"读取存档失败");}};
++ Row(gold,"金币",65);Row(dust,"奥术之尘",105);Row(packs,"卡包种类",145);packs.Width=480;packs.DropDownStyle=ComboBoxStyle.DropDownList;packs.SelectedIndexChanged+=(s,e)=>{var selected=packs.SelectedItem as Pack;if(selected!=null&&data!=null){loading=true;count.Value=editedPacks.ContainsKey(selected.Id)?editedPacks[selected.Id]:0;loading=false;}};Row(count,"未开卡包",185);count.ValueChanged+=(s,e)=>{var selected=packs.SelectedItem as Pack;if(!loading&&selected!=null)editedPacks[selected.Id]=count.Value;};
++ gold.Maximum=999999;dust.Maximum=999999;count.Maximum=1000000;
++ Row(difficulty,"存档难度",225);difficulty.DropDownStyle=ComboBoxStyle.DropDownList;difficulty.Items.AddRange(DifficultyLabels);
++  Controls.Add(new Label{Text="仅在「跟随存档」时生效。\r\n大师难度请在游戏内选项中设置。",Left=395,Top=221,Width=295,Height=43});
++ Row(pace,"成长速度",265);pace.Width=380;pace.DropDownStyle=ComboBoxStyle.DropDownList;pace.Items.AddRange(PaceLabels);
++ CheckBox[] boxes={infiniteGold,infiniteDust};string[] names={"无限金币","无限奥术之尘"};for(int i=0;i<boxes.Length;i++){boxes[i].Text=names[i];boxes[i].Left=20+i*290;boxes[i].Top=310;boxes[i].Width=260;Controls.Add(boxes[i]);}
++ Controls.Add(new Label{Text="全卡牌、全外观和全套牌只在新建存档时发放。请在游戏内新建沙盒档选择。",Left=20,Top=355,Width=660,Height=32});
++ Controls.Add(new Label{Text="开启无限资源会让该档显示为沙盒。关闭前请先留意已使用的资源与进度。",Left=20,Top=395,Width=660,Height=32});
++ Button("保存并备份",20,465,Save);Button("重新读取",185,465,RefreshSlots);Button("打开备份目录",350,465,()=>{Directory.CreateDirectory(BackupDir());Process.Start(BackupDir());});
++ Row(backups,"恢复备份",525);backups.DropDownStyle=ComboBoxStyle.DropDownList;Button("恢复选中备份",400,520,Restore);
++ note.Left=20;note.Top=575;note.Width=660;note.Height=75;note.Text="仅适用于 SoloStone 0.8.1 本地存档。请先退出游戏和启动器。";Controls.Add(note);RefreshSlots();}
++ string BackupDir(){return Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"备份",id??"未选中");}
++ void RefreshSlots(){valid=false;slots.Items.Clear();backups.Items.Clear();var catalog=Read(Path.Combine(root,"profiles.xml"),"ProfileCatalogData");foreach(XmlNode n in catalog.SelectNodes("/ProfileCatalogData/Slots/ProfileSlot"))slots.Items.Add(new Slot{Id=Get(n,"Id"),Name=Get(n,"Name")});if(slots.Items.Count>0){var sel=Get(catalog.DocumentElement,"SelectedId");int ix=0;for(int i=0;i<slots.Items.Count;i++)if(((Slot)slots.Items[i]).Id==sel)ix=i;slots.SelectedIndex=ix;}else note.Text="请先在游戏中新建一个本地存档。";}
++ class Slot {public string Id,Name;public override string ToString(){return Name+"  ("+Id.Substring(0,Math.Min(8,Id.Length))+")";}}
++ XmlNode PackNode(string type){return data.SelectSingleNode("/LocalProfileData/UnopenedPacks/Pack[PackType='"+type+"']");}
++ void LoadSlot(){valid=false;var slot=slots.SelectedItem as Slot;if(slot==null)return;id=slot.Id;Guid slotId;if(!Guid.TryParseExact(id,"N",out slotId))throw new Exception("无法识别此存档编号。");string folder=Path.Combine(root,"profiles",id);profile=Path.Combine(folder,"profile.xml");options=Path.Combine(folder,"profile-options.xml");data=Read(profile,"LocalProfileData");opts=Read(options,"ProfileOptions");if(Get(data.DocumentElement,"Version")!="29"||Get(opts.DocumentElement,"Version")!="1")throw new Exception("存档版本不匹配，已停止修改");profileHash=Hash(profile);optionsHash=Hash(options);gold.Value=decimal.Parse(Get(data.DocumentElement,"GoldBalance"),CultureInfo.InvariantCulture);dust.Value=decimal.Parse(Get(data.DocumentElement,"DustBalance"),CultureInfo.InvariantCulture);editedPacks.Clear();foreach(XmlNode n in data.SelectNodes("/LocalProfileData/UnopenedPacks/Pack"))editedPacks[Get(n,"PackType")]=decimal.Parse(Get(n,"Count"),CultureInfo.InvariantCulture);packs.Items.Clear();foreach(XmlNode n in data.SelectNodes("/LocalProfileData/PackCounters/LocalPackProgress")){string type=Get(n,"PackType");if(PackNames.ContainsKey(type))packs.Items.Add(new Pack{Id=type,Name=PackNames[type]});}if(packs.Items.Count==0)throw new Exception("未找到可用卡包种类");packs.SelectedIndex=0;difficulty.SelectedIndex=Array.IndexOf(DifficultyIds,Get(data.DocumentElement,"NpcDifficulty"));pace.SelectedIndex=Array.IndexOf(PaceIds,Get(data.DocumentElement,"GrindTier"));string oldTier=Get(data.DocumentElement,"GrindTier");if(oldTier=="standard")pace.SelectedIndex=1;if(oldTier=="relaxed"||oldTier=="relaxed-2x")pace.SelectedIndex=0;if(difficulty.SelectedIndex<0||pace.SelectedIndex<0)throw new Exception("难度或升级速度不在已验证范围内");string[] keys={"InfiniteGold","InfiniteDust"};CheckBox[] boxes={infiniteGold,infiniteDust};for(int i=0;i<keys.Length;i++) boxes[i].Checked=Get(opts.DocumentElement,keys[i]).Equals("true",StringComparison.OrdinalIgnoreCase);ReloadBackups();valid=true;note.Text="已读取 "+slot.Name+"。请在游戏完全退出后保存。";}
++ void ReloadBackups(){backups.Items.Clear();if(!Directory.Exists(BackupDir()))return;foreach(string d in Directory.GetDirectories(BackupDir()).OrderByDescending(s=>s))backups.Items.Add(Path.GetFileName(d));if(backups.Items.Count>0)backups.SelectedIndex=0;}
++ string Backup(){string folder=Path.Combine(BackupDir(),DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));Directory.CreateDirectory(folder);File.Copy(profile,Path.Combine(folder,"profile.xml"));File.Copy(options,Path.Combine(folder,"profile-options.xml"));return folder;}
++ void RequireCurrent(){if(Running())throw new Exception("检测到炉石或 SoloStone 正在运行，请退出后再操作。");if(!valid||slots.SelectedItem==null||((Slot)slots.SelectedItem).Id!=id)throw new Exception("存档未成功读取，不能写入");Read(profile,"LocalProfileData");Read(options,"ProfileOptions");if(Hash(profile)!=profileHash||Hash(options)!=optionsHash)throw new Exception("存档在读取后发生变化，请先点“重新读取”。");}
++ void WritePair(XmlDocument first,XmlDocument second,string rollback){try{Atomic(first,profile);Atomic(second,options);Read(profile,"LocalProfileData");Read(options,"ProfileOptions");}catch{try{Atomic(Read(Path.Combine(rollback,"profile.xml"),"LocalProfileData"),profile);Atomic(Read(Path.Combine(rollback,"profile-options.xml"),"ProfileOptions"),options);}catch(Exception e){throw new Exception("两文件写入失败，自动回滚也失败。原始备份在 "+rollback,e);}throw;}}
++ void Save(){RequireCurrent();if(data.SelectSingleNode("/LocalProfileData/Pending")!=null||Get(data.DocumentElement,"PackRevealPending")=="true")throw new Exception("当前有未结算对局或待展示卡包，请先在游戏中处理完成。");decimal total=0;foreach(XmlNode row in data.SelectNodes("/LocalProfileData/UnopenedPacks/Pack")){string type=Get(row,"PackType");total+=editedPacks.ContainsKey(type)?editedPacks[type]:decimal.Parse(Get(row,"Count"),CultureInfo.InvariantCulture);}foreach(var entry in editedPacks)if(PackNode(entry.Key)==null)total+=entry.Value;if(total>1000000)throw new Exception("未开卡包总数不能超过 1000000。游戏会拒绝超限存档。");string rollback=Backup();Put(data.DocumentElement,"GoldBalance",gold.Value.ToString("0",CultureInfo.InvariantCulture));Put(data.DocumentElement,"DustBalance",dust.Value.ToString("0",CultureInfo.InvariantCulture));Put(data.DocumentElement,"NpcDifficulty",DifficultyIds[difficulty.SelectedIndex]);Put(data.DocumentElement,"GrindTier",PaceIds[pace.SelectedIndex]);foreach(var entry in editedPacks){if(!PackNames.ContainsKey(entry.Key))continue;XmlNode n=PackNode(entry.Key);if(n==null){if(entry.Value==0)continue;n=data.CreateElement("Pack");XmlNode type=data.CreateElement("PackType");type.InnerText=entry.Key;n.AppendChild(type);XmlNode amount=data.CreateElement("Count");n.AppendChild(amount);data.SelectSingleNode("/LocalProfileData/UnopenedPacks").AppendChild(n);}Put(n,"Count",entry.Value.ToString("0",CultureInfo.InvariantCulture));}string[] keys={"InfiniteGold","InfiniteDust"};CheckBox[] boxes={infiniteGold,infiniteDust};for(int i=0;i<keys.Length;i++){var n=opts.DocumentElement.SelectSingleNode(keys[i]);if(n==null){if(!boxes[i].Checked)continue;n=opts.CreateElement(keys[i]);opts.DocumentElement.AppendChild(n);}n.InnerText=boxes[i].Checked?"true":"false";}WritePair(data,opts,rollback);LoadSlot();note.Text="保存成功，原文件已备份。";}
++ void Restore(){RequireCurrent();if(backups.SelectedItem==null)throw new Exception("没有可恢复的备份");string folder=Path.Combine(BackupDir(),backups.SelectedItem.ToString());var d=Read(Path.Combine(folder,"profile.xml"),"LocalProfileData");var o=Read(Path.Combine(folder,"profile-options.xml"),"ProfileOptions");if(Get(d.DocumentElement,"Version")!="29"||Get(o.DocumentElement,"Version")!="1")throw new Exception("备份版本不兼容");if(MessageBox.Show("恢复所选备份？当前存档会再备份一次。","确认恢复",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;RequireCurrent();string rollback=Backup();WritePair(d,o,rollback);LoadSlot();note.Text="备份已恢复。";}
++ [STAThread]static void Main(){Application.EnableVisualStyles();try{Application.Run(new SoloStoneTrainer());}catch(Exception e){MessageBox.Show(e.Message,"修改器启动失败");}}
++}
+

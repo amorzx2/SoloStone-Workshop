@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.cmd -text
+*.cs text eol=lf
+*.ps1 text eol=lf
+*.patch text eol=lf
+*.py text eol=lf
+*.tsv text eol=lf
