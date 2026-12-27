@@ -72,7 +72,7 @@ function FindPython([string]$path) {
     foreach($name in $names){
         $found=Get-Command -Name $name -CommandType Application -ErrorAction SilentlyContinue|Select-Object -First 1
         if(!$found -or $found.Source -match '\\WindowsApps\\python3?\.exe$'){continue}
-        $exe=& $found.Source -I -B -c "import sys; assert sys.version_info >= (3,10); print(sys.executable)"
+        $exe=& $found.Source -I -B -X utf8 -c "import sys; assert sys.version_info >= (3,10); print(sys.executable)"
         if(!$LASTEXITCODE -and $exe -and (Test-Path -LiteralPath $exe -PathType Leaf)){return $exe}
     }
     throw '找不到 Python 3.10 或更高版本。请先安装 Python，或用 -Python 指定 python.exe。'
@@ -94,7 +94,9 @@ function ValidateEnvironment([string]$path) {
 function CheckTools([string]$path) {
     NoLinks $path
     $m=Get-Content -LiteralPath "$path/build-manifest.json" -Raw -Encoding utf8|ConvertFrom-Json -AsHashtable
-    if($m.schema -ne 1 -or $m.version -ne '1.1' -or $m.sourceKit -ne $script:releaseId){throw '本机构建与此源码包不一致，已停止。'}
+    # The first public 1.1 package has the same nine logic patches. Accept its local build only after all checks below.
+    $firstPublic='5D266CF2D1001E1C40BCC0B39B0C53E4FBBF60524C2F20C99272F0D158902B88'
+    if($m.schema -ne 1 -or $m.version -ne '1.1' -or $m.sourceKit -notin @($script:releaseId,$firstPublic)){throw '本机构建与此源码包不一致，已停止。'}
     if(@($m.baseline['SoloStone.Plugin.dll']).Count -ne 1 -or $m.baseline['SoloStone.Plugin.dll'][0] -ne $script:official -or
        @($m.baseline['SabberStoneCore.dll']).Count -ne 1 -or $m.baseline['SabberStoneCore.dll'][0] -ne $script:engine){throw '基线校验信息不符。'}
     $files=@('plugins/SoloStone.Plugin.dll','plugins/SabberStoneCore.dll','plugins/DuelPanel.dll',

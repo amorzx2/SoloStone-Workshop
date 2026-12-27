@@ -1,79 +1,77 @@
 # 单机炉石工坊版 1.1
 
-一套给 SoloStone 0.8.1 用的非官方单人补丁。可以在乱斗里给自己和对手分别组牌，也可以保留原规则，让电脑按四档难度出牌。
+**[下载工坊补丁 ZIP](https://github.com/amorzx2/SoloStone-Workshop/releases/download/v1.1/SoloStone-Workshop-1.1.zip)**　·　[下载页和校验值](https://github.com/amorzx2/SoloStone-Workshop/releases/tag/v1.1)
 
-**[下载 1.1 补丁](https://github.com/amorzx2/SoloStone-Workshop/releases/tag/v1.1)** · [作者与来源](CREDITS.md) · [许可](LICENSE)
+想在自己的电脑上开包、组牌、打冒险，或者干脆给电脑配一套牌，坐到它对面试一试？这是基于 [SoloStone](https://github.com/KeyStarr/SoloStone) 的非官方离线单人补丁。
 
-发布包内只有工坊源码差异、构建与安装脚本、校验清单和许可说明。**不含游戏本体、预编译插件、卡牌资源包或存档。** 需要已有的兼容离线环境。首次构建会从本机读取客户端数据，在本地生成插件、牌表和启动器。
+**先看版本。** 需要 64 位 Windows 10 / 11、.NET Framework 4.8，以及你有权使用的《炉石传说》**37.0.0 指定客户端**。即使版本号相同，程序或卡牌库文件有差异也会停止。请勿覆盖或降级现有游戏。
 
-## 开始之前
+## 怎么玩
 
-- 使用 64 位 Windows、[PowerShell 7.4 或更高版本](https://github.com/PowerShell/PowerShell/releases)、[Python 3.10 或更高版本](https://www.python.org/downloads/windows/) 和 .NET Framework 4.8。本机测试用 PowerShell 7.7 和 Python 3.12，无需 pip 安装第三方库。
-- 自备有权使用的客户端，并已通过 [SoloStone](https://github.com/KeyStarr/SoloStone) 0.8.1 建立**独立离线副本**。先在原启动器中启用 AppContainer 隔离，确认能正常进入游戏，再关闭游戏和启动器。
-- 只适配本次核对过的 37.0.0 客户端文件。程序会校验客户端程序集、卡牌库、编译依赖及原版插件指纹。即使版本号相似，文件不匹配也会停止。请保留已有的改版，不要强行覆盖或手工替换校验值。
-- 先阅读下面的使用范围及许可说明。建议另行保管个人存档。无需把游戏目录、账号信息或存档发给任何人。
+1. 关掉炉石和战网，点上方下载。把整个 ZIP 解压到一个独立的本地文件夹，双击 **一键启动.cmd**。
+2. 头一次点「开始准备」。没找到游戏时，选本机的 `Hearthstone.exe`。在 SoloStone 向导中选同一个游戏目录，第 4 步选 **AppContainer**。完成后关闭向导，等工坊准备好并启动游戏。已有匹配的独立离线副本会跳过相应步骤。
+3. 以后还是双击 **一键启动.cmd**。想配牌、打开修改器、验证安装或回退，就点 **工坊菜单.cmd**。第一次请先进一次游戏，等牌表生成。
 
-## 安装与回退
+压缩包小，是因为只放了工坊的源码改动、工具和说明。**不含游戏本体、卡图、预编译插件或任何人的存档。** 第一次需要联网，从上游获取约 165 MB 的开源项目和工具，并为独立离线副本预留至少一份游戏的磁盘空间。无需手动安装 Git、Python 或 PowerShell 7。准备成功后，日常启动复用本机文件。
 
-把整个 ZIP 解压到一个独立的本地目录，避开游戏、存档和同步目录。双击 `Start.cmd`，每次选择一项。若脚本被系统策略拦截，请先核对来源与文件校验值，遵守设备的脚本执行策略。
+## 工坊里有什么
 
-| 选项 | 用途 |
+- **卡牌和中文**　对照 SoloStone 0.8.1，有实现标记的可收藏卡牌编号从 4,036 个增加到 6,532 个。不同印次分开统计。支持给乐队经理配三张备牌，给奇利亚斯豪华版选两个模块和外观。沿用 MyMasterYi 的简中补丁，续补牌名、说明、搜索和界面。
+- **单人冒险**　「其他模式 → 单人冒险」。13 个系列、425 个固定关卡，含 167 关牌表试战和 258 关本地重制。150 关自己带牌，275 关指定套牌。剧情、语音、过场、奖励等仍有删减和改编。
+- **乱斗**　「其他模式 → 乱斗模式」。80 项，支持 11 个职业。含 3 项历史核心规则、7 项经典改编和 70 项工坊玩法。部分普通选牌页每页 9 副牌，可以翻页。经典模式沿用 9 职业。
+- **电脑对手**　载入档案后，在对局外点「齿轮 → 选项 → SoloStone → 全模式难度」。简单、普通、困难、大师从下一局生效，也可跟随存档。
+- **修改器**　在「对局修改器 → 跨职业组牌」分别启用我方或对手的主牌。乱斗中没开的那一边按规则发牌，双方都关就恢复默认。英雄、开局和回合事件保留，剧情指定套牌与首领按关卡安排。先打开修改器，在出牌阶段按 **F8** 可叫出面板，加手牌、洗入或召唤。
+
+还有少量卡牌未实现或缺少可用资源，部分界面和技能仍有英文。这里的数字不代表逐卡实测或完整复原。工坊不含酒馆战棋。
+
+<details>
+<summary><b>遇到问题、回退与存档</b></summary>
+
+- **无法启动**　请完整解压，保留同级的 `Workshop` 文件夹。避免从压缩包、同步盘、网络路径、游戏和存档目录直接运行。检查文件是否齐全、磁盘空间是否足够。若 Windows 拦截脚本，先确认来源和下载页的 SHA-256，遵守设备的安全策略。请勿关闭防护。
+- **首次向导**　使用 [SoloStone 0.8.1](https://github.com/KeyStarr/SoloStone/releases/tag/v0.8.1) 建立独立副本。请阅读[上游安装提示](https://github.com/KeyStarr/SoloStone/blob/0ffe314546a780b715fdbe7841fa9ce1da7858e3/docs/INSTALL.md)。首次启动遇到兼容性或存档提示，先按原启动器说明检查。未完成向导时可以再次双击。不要改动原版目录、跳过校验或冒用其他安装的标记。
+- **已有改版**　未识别的第三方修改会停止安装，请沿用原入口。已通过本项目早期 1.1 补丁完成安装的玩家，可使用新版入口校验现有构建，无需为了新入口重装。若你只需要原来的手动方式，仍可使用 `Workshop\Start.cmd`。
+- **回退**　正常退出游戏和相关工具，打开「工坊菜单 → 回退补丁」并确认。回退复原插件和配置，保留个人进度、本机备份和独立工具。安装及回退不写个人存档。游戏照常保存进度。独立存档工具会按你所选操作写入存档，请先备份。其三档存档难度仅在游戏内选择「跟随存档」时生效。
+- **文件位置**　便携工具和编译结果放在 `%LOCALAPPDATA%\SoloStoneWorkshop`。回退记录在 `%LOCALAPPDATA%\SoloStone\workshop-1.1-recovery`。若操作异常中断，请保留现场，勿手动删除回退记录。反馈问题时请隐去个人路径，无需发送游戏或存档。
+
+</details>
+
+<details>
+<summary><b>网络慢时手动准备文件，或自行构建</b></summary>
+
+可把以下文件放入解压目录的 `Workshop\Offline`（使用仓库平铺源码时为 `QuickStart.cs` 旁的 `Offline`），文件名按下表保留。无须解压。两个源码 ZIP 需同时提供。缺少的工具按需从对应上游获取，只有首次准备离线环境才需安装器。
+
+| 文件 | 来源 |
 | --- | --- |
-| 1　检查环境 | 只读核对版本、隔离标记和构建环境。已安装本包时会核对现有文件。 |
-| 2　构建并安装 | 首次从 GitHub 下载下方两个固定版本的开源项目，按清单校验所需输入，在本机编译。部署前备份将要改动的文件。 |
-| 3　验证 | 核对启动器、修改器、已安装的插件、配置表和回退副本。 |
-| 4　回退 | 关闭游戏和工具，按提示确认。恢复安装前的插件、配置和安装记录，保留独立工具、用户设置及本机备份。 |
-| 5　进入工坊 | 校验后打开工坊启动器。选择「开始游戏」或「修改器」。 |
+| [SoloStone-Setup-0.8.1.exe](https://github.com/KeyStarr/SoloStone/releases/download/v0.8.1/SoloStone-Setup-0.8.1.exe) | KeyStarr / SoloStone |
+| [PowerShell-7.6.6-win-x64.zip](https://github.com/PowerShell/PowerShell/releases/download/v7.6.6/PowerShell-7.6.6-win-x64.zip) | Microsoft / PowerShell |
+| [python-3.14.11-embed-amd64.zip](https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip) | Python Software Foundation |
+| [SoloStone.zip](https://codeload.github.com/KeyStarr/SoloStone/zip/0ffe314546a780b715fdbe7841fa9ce1da7858e3) | KeyStarr / SoloStone，下载后改名 |
+| [Chinese.zip](https://codeload.github.com/MyMasterYi/SoloStone-zh-CN/zip/818a144a2b7df95c709c7d60f488d1bc408163f3) | MyMasterYi / SoloStone-zh-CN，下载后改名 |
 
-首次安装请依次用 1、2、3、5。首次使用修改器先启动一次游戏，等卡牌目录生成。启动器放在 `%LOCALAPPDATA%\SoloStoneWorkshop\1.1\工坊启动器 1.1`。回退记录放在 `%LOCALAPPDATA%\SoloStone\workshop-1.1-recovery`，请勿手动删除。回退不会倒退已经打出的游戏进度。恢复后重装同一版时可以复用已经校验过的构建。
+入口校验安装器、便携包及展开后的工具文件。构建时校验实际读取的源码和本机依赖。只读取指定客户端的本地资料来生成插件、牌表和桌面工具，不上传这些文件。请勿传播本机构建结果。
 
-安装及回退不写个人存档。游戏会照常保存进度。可选的独立存档工具会在你主动执行写入操作时修改所选存档，使用前请另外备份。工具里的「存档难度」沿用原有的三档，仅在游戏选择「跟随存档」时生效。大师难度请在游戏内设置。
-
-遇到校验失败或异常中断，请保留现场和回退目录，先确认文件是否被占用或被其他工具改动，勿强行覆盖。
-
-## 去哪里玩
-
-| 功能 | 入口与范围 |
-| --- | --- |
-| 乱斗 | 「其他模式 → 乱斗模式」，每页 10 项。共 80 项，含 3 项历史核心规则、7 项经典改编和 70 项工坊玩法，可选 11 个职业。没有线上轮换、门票和奖励。 |
-| 自选套牌 | 打开「修改器 → 跨职业组牌」，为我方、对手分别启用或恢复主牌。只开一侧，另一侧仍按玩法发牌。两侧都关，恢复该乱斗的默认发牌。英雄、回合事件和特殊规则仍然生效。 |
-| 临时操作 | 先打开对局修改器。出牌阶段按 F8 显示或隐藏面板，可加手牌、洗入牌库或召唤。开局增益也能单独暂停。 |
-| 电脑难度 | 载入档案后，在对局外点齿轮 → 选项 → SoloStone → 全模式难度。简单、普通、困难、大师从下一局生效。也可选「跟随存档」。大师在复杂局面下可能思考较久。 |
-| 单人冒险 | 「其他模式 → 单人冒险」。13 个系列、425 个固定关卡，其中 167 关按本机牌表试战、258 关本地重制。150 关自选套牌，275 关由关卡配牌。部分关卡有进度要求，剧情指定的套牌与首领保留关卡安排。 |
-| 普通对战 | 每页最多显示 9 副套牌，借用套牌可翻页找恶魔猎手和死亡骑士。经典模式按早期 9 职业规则选牌。 |
-
-冒险有删减和改编，未逐关复原原版剧情、过场、语音、奖励、英雄分支及当期牌库。部分界面和技能仍有英文。少数卡牌或印次缺少实现或客户端资源，不能按全部卡牌完整还原理解。本版不含酒馆战棋。
-
-## 手动构建与源码检查
-
-可提前下载下面两个固定提交的源码 ZIP，保留压缩格式，分别重命名为表中的文件名，放在同一目录。使用 `-SourceDirectory` 时构建器不联网。使用 `-FetchSources` 时只请求这两个 GitHub 项目压缩包，校验实际使用的源码输入。两种方式任选其一。
-
-| 文件名 | 来源 |
-| --- | --- |
-| `SoloStone.zip` | [KeyStarr / SoloStone，0ffe314](https://codeload.github.com/KeyStarr/SoloStone/zip/0ffe314546a780b715fdbe7841fa9ce1da7858e3) |
-| `Chinese.zip` | [MyMasterYi / SoloStone-zh-CN，818a144](https://codeload.github.com/MyMasterYi/SoloStone-zh-CN/zip/818a144a2b7df95c709c7d60f488d1bc408163f3) |
-
-在补丁目录打开 PowerShell 7，按需要单独运行命令。下例把两个 ZIP 放在当前用户的 `Downloads\WorkshopInputs` 下，展开与构建的目标必须是尚不存在的目录。
+若已准备好兼容的独立离线副本和 AppContainer，可在 `Workshop.ps1` 所在目录用 64 位 PowerShell 7.4+、Python 3.10+ 自行操作。需要指定 Python 时追加 `-Python` 和 `python.exe` 完整路径。任选一条操作，展开和单独构建的目标目录须不存在。
 
 ```powershell
-# 只展开工坊源码、上游差异与声明，不需要游戏
 .\Workshop.ps1 -Action Expand -Destination "$HOME\WorkshopSource"
-
-# 只读检查，随后可任选独立构建或安装
 .\Workshop.ps1 -Action Check
-.\Workshop.ps1 -Action Build -SourceDirectory "$HOME\Downloads\WorkshopInputs" -Destination "$HOME\WorkshopBuild"
-
-# 安装到已经登记的离线副本，自动在专用目录构建
-.\Workshop.ps1 -Action Install -SourceDirectory "$HOME\Downloads\WorkshopInputs"
+.\Workshop.ps1 -Action Build -SourceDirectory ".\Offline" -Destination "$HOME\WorkshopBuild"
+.\Workshop.ps1 -Action Install -FetchSources
 .\Workshop.ps1 -Action Verify
+.\Workshop.ps1 -Action Launch
 ```
 
-如需指定 Python，追加 `-Python` 和本机 `python.exe` 的完整路径。六份新增文件补丁由 `expand.py` 按路径和行数展开，`Engine.patch`、`Plugin.patch` 和 `Pools.patch` 由展开后的 `tools/sources.py` 校验并应用。请保留原有换行格式和 `SHA256SUMS`。本机构建结果可能包含客户端数据，请勿上传或再分发。
+六份新增文件补丁由 `expand.py` 展开，`Engine.patch`、`Plugin.patch` 和 `Pools.patch` 由 `tools/sources.py` 核对后应用。请保留原始换行和校验清单。
 
-## 验证范围与使用声明
+</details>
 
-在同一台 Windows 电脑上完成过从源码构建、隔离部署与回退测试。自动检查覆盖 80 × 11 个乱斗职业开局、3,520 种双方套牌开关组合和 425 个固定冒险开局。自动化验证无法替代通关、平衡评测或跨机兼容测试。尚未完成逐关人工通关和其他电脑的实机安装验证。
+<details>
+<summary><b>实测范围、来源与使用声明</b></summary>
 
-工坊改动由维泽煎熬（AmorZX2）维护。感谢 KeyStarr、SoloStone 贡献者、SabberStone 团队和 MyMasterYi。工坊源码以 [GNU AGPL 第 3 版](LICENSE) 提供。上游声明及各自许可见 [CREDITS.md](CREDITS.md) 和 [Notices.patch](Notices.patch)。
+在同一台 Windows 电脑上验证了工具下载、源码构建、隔离部署、重装与回退。另有 80 × 11 个乱斗职业开局、3,520 个双方套牌开关组合和 425 个固定冒险开局的自动检查。尚未在第二台电脑上完成从首次向导到游戏的全程实测，未逐关人工通关。
 
-本项目与暴雪娱乐无隶属、合作或背书关系。商标、游戏程序及素材的权利归相应权利人。开源许可不授予使用或传播游戏文件的权利。请在使用前查阅适用于你的[暴雪用户许可协议](https://www.blizzard.com/en-us/legal/2c72a35c-bf1b-4ae6-99ec-80624e1b429c/blizzard-end-user-license-agreement)和当地条款，注意其中对未经授权修改和第三方程序的限制。仅供离线单人环境，勿用于在线服务。
+工坊由维泽煎熬（AmorZX2）维护。感谢 KeyStarr 和 SoloStone 贡献者、SabberStone 团队及 MyMasterYi。工坊源码以 [GNU AGPL 第 3 版](LICENSE) 提供。上游声明及许可见 [CREDITS.md](CREDITS.md) 和 [Notices.patch](Notices.patch)。
+
+本项目与暴雪娱乐无隶属、合作或背书关系。游戏、素材和商标的权利归相应权利人。开源许可不授予游戏文件的传播权。使用前请查阅适用于你的[暴雪用户许可协议](https://www.blizzard.com/en-us/legal/2c72a35c-bf1b-4ae6-99ec-80624e1b429c/blizzard-end-user-license-agreement)和当地条款，注意其中对未经授权修改和第三方程序的限制。仅供离线单人环境，请勿用于在线服务。
+
+</details>
