@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# SoloStone Workshop 1.1. This file orchestrates local compilation and deployment.
+# SoloStone Workshop 1.1.1. This file orchestrates local compilation and deployment.
 [CmdletBinding()]
 param(
     [ValidateSet('Check','Build','Install','Verify','Uninstall','Expand','Menu','Launch')][string]$Action='Check',
@@ -17,7 +17,7 @@ if(!$IsWindows -or ![Environment]::Is64BitProcess -or $PSVersionTable.PSVersion.
 $env:DOTNET_PROCESSOR_COUNT='2'
 $privateRoot=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'SoloStone'
 $workspace=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'SoloStoneWorkshop'
-$built=Join-Path $workspace '1.1'
+$built=Join-Path $workspace '1.1.1'
 $official='64390D7ABA3DFDBD6EF84E2FA726C27DAE5BB20C8102080EFE9FA408763403F0'
 $engine='117FD9204352B26F86E048463E18A49EA3C306355A0E3486BA9A0616337FD521'
 $deploy=Join-Path $PSScriptRoot 'Deploy.ps1'
@@ -84,9 +84,11 @@ function ValidateEnvironment([string]$path) {
         '.solostone-client'){
         if(!(Test-Path -LiteralPath (Join-Path $path $ref) -PathType Leaf)){throw "离线副本缺少 $ref"}
     }
-    if((FileHash "$path/Hearthstone_Data/Managed/Assembly-CSharp.dll") -ne '2408C5EAE3D5AB083B8B290A7278147159E79A3C6E72E1D922EF44028ED16AFB' -or
-       (FileHash "$path/Data/Win/dbf.unity3d") -ne '1615239CFEE5332DD2F65A5DCBE17E6FA372BF53706F9836A662A7DBDE8EF51E'){
-        throw '当前客户端程序或卡牌库与工坊 1.1 验证版本不符。请保留原安装。'
+    $assemblyHash=FileHash "$path/Hearthstone_Data/Managed/Assembly-CSharp.dll"
+    $databaseHash=FileHash "$path/Data/Win/dbf.unity3d"
+    if(!(($assemblyHash -eq '2408C5EAE3D5AB083B8B290A7278147159E79A3C6E72E1D922EF44028ED16AFB' -and $databaseHash -eq '1615239CFEE5332DD2F65A5DCBE17E6FA372BF53706F9836A662A7DBDE8EF51E') -or
+         ($assemblyHash -eq '65E8B8E52C0CF9A62DA3C9E649DFD470DBB3B1D64BA9F2FE772245B7E9B60B88' -and $databaseHash -eq 'F453FF57A2E7F3F613378621E678EA2A5F8F23E2D2F61AC3E3F9C80DF1345B42'))){
+        throw '当前客户端不属于工坊 1.1.1 核验过的 37.0.0 或 37.2.2.260747.258741 文件组合。请保留原安装。'
     }
     if((FileHash "$path/BepInEx/core/Mono.Cecil.dll") -ne '7AE470288FFF4A402899C254D0A76CEFEF55877F5C54F96E83C797CC5BB6E2F6'){throw 'SoloStone 编译依赖不匹配。'}
     if(!(Test-Path -LiteralPath "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe")){throw '请先安装 .NET Framework 4.8。'}
@@ -94,9 +96,9 @@ function ValidateEnvironment([string]$path) {
 function CheckTools([string]$path) {
     NoLinks $path
     $m=Get-Content -LiteralPath "$path/build-manifest.json" -Raw -Encoding utf8|ConvertFrom-Json -AsHashtable
-    # The first public 1.1 package has the same nine logic patches. Accept its local build only after all checks below.
-    $firstPublic='5D266CF2D1001E1C40BCC0B39B0C53E4FBBF60524C2F20C99272F0D158902B88'
-    if($m.schema -ne 1 -or $m.version -ne '1.1' -or $m.sourceKit -notin @($script:releaseId,$firstPublic)){throw '本机构建与此源码包不一致，已停止。'}
+    # The build schema stays at 1.1; its sourceKit must be this 1.1.1 package.
+    
+    if($m.schema -ne 1 -or $m.version -ne '1.1' -or $m.sourceKit -ne $script:releaseId){throw '本机构建与此源码包不一致，已停止。'}
     if(@($m.baseline['SoloStone.Plugin.dll']).Count -ne 1 -or $m.baseline['SoloStone.Plugin.dll'][0] -ne $script:official -or
        @($m.baseline['SabberStoneCore.dll']).Count -ne 1 -or $m.baseline['SabberStoneCore.dll'][0] -ne $script:engine){throw '基线校验信息不符。'}
     $files=@('plugins/SoloStone.Plugin.dll','plugins/SabberStoneCore.dll','plugins/DuelPanel.dll',
@@ -123,7 +125,7 @@ function RemoveBuildTemp([string]$folder,[string]$parent,[string]$leaf){
     Remove-Item -LiteralPath $checked -Force -Recurse
 }
 $releaseId=CheckPackage
-Write-Host 'PASS 1.1 源码包文件校验'
+Write-Host 'PASS 1.1.1 源码包文件校验'
 if($Action -notin 'Build','Expand' -and ($Client -or $OriginalPlugin -or $Destination)){
     throw '自定义客户端、原插件和输出路径仅供独立构建使用。'
 }

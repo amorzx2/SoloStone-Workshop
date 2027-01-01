@@ -155,6 +155,39 @@ function ValidateRecoveryCopies($journal,[string]$folder) {
         }
     }
 }
+function ConfirmClientUpgrade([string]$before,[string]$live) {
+    # SoloStone's "Update client copy" rewrites install.json after uninstall.
+    # Require the same installation, launcher and payload. Only the four
+    # fields owned by ClientUpgrade can differ. Never rewrite the old journal.
+    $oldText=[IO.File]::ReadAllText($before)
+    $newText=[IO.File]::ReadAllText($live)
+    $oldRecord=$oldText|ConvertFrom-Json -AsHashtable
+    $newRecord=$newText|ConvertFrom-Json -AsHashtable
+    $oldNode=[System.Text.Json.Nodes.JsonNode]::Parse($oldText)
+    $newNode=[System.Text.Json.Nodes.JsonNode]::Parse($newText)
+    foreach($key in 'clientVersion','source','files','identityFiles') {
+        Require ($oldNode.Remove($key) -and $newNode.Remove($key)) 'Incomplete client update record'
+    }
+    Require ([System.Text.Json.Nodes.JsonNode]::DeepEquals($oldNode,$newNode)) 'Unexpected installation metadata change after rollback'
+    $asm='Hearthstone_Data/Managed/Assembly-CSharp.dll'
+    Require ($oldRecord.clientVersion -eq '37.0.0' -and $newRecord.clientVersion -eq '37.2.0' -and
+             $oldRecord.files[$asm] -eq '2408c5eae3d5ab083b8b290a7278147159e79a3c6e72e1d922ef44028ed16afb' -and
+             $newRecord.files[$asm] -eq '65e8b8e52c0cf9a62da3c9e649dfd470dbb3b1d64ba9f2fe772245b7e9b60b88') 'Unexpected client update after rollback'
+    Require ([IO.Path]::IsPathFullyQualified($newRecord.source) -and
+             (Full $newRecord.source) -ne $script:installRoot -and
+             (Full $newRecord.source) -ne $script:clientRoot) 'Invalid client update source'
+    foreach($group in 'files','identityFiles'){
+        $keys=@($oldRecord[$group].Keys)
+        Require ($keys.Count -gt 0 -and @(Compare-Object $keys @($newRecord[$group].Keys)).Count -eq 0) 'Incomplete client update inventory'
+        foreach($key in $keys){
+            $file=GuardPath (Join-Path $script:clientRoot $key) $script:clientRoot
+            Require (SameHash $file $newRecord[$group][$key]) "Changed client update file: $key"
+        }
+    }
+    $db=GuardPath (Join-Path $script:clientRoot 'Data/Win/dbf.unity3d') $script:clientRoot
+    Require (SameHash $db 'f453ff57a2e7f3f613378621e678ea2a5f8f23e2d2f61ac3e3f9c80df1345b42') 'Unexpected card database after client update'
+    'PASS recognized SoloStone client update after workshop rollback'
+}
 function ArchiveClosedRecovery($journal,[string]$folder) {
     Require ($journal.state -in @('Uninstalled','RolledBack')) 'Recovery is not closed'
     ValidateRecoveryCopies $journal $folder
@@ -164,7 +197,11 @@ function ArchiveClosedRecovery($journal,[string]$folder) {
         $anchor=if($entry.space -eq 'client'){$script:clientRoot}else{$script:installRoot}
         $live=GuardPath (Join-Path $anchor $entry.relative) $anchor
         if($entry.existed) {
-            Require (SameHash $live $entry.original) "Original file changed after rollback: $live"
+            if(!(SameHash $live $entry.original)) {
+                Require ($journal.state -eq 'Uninstalled' -and $entry.space -eq 'root' -and $entry.relative -eq 'install.json') "Original file changed after rollback: $live"
+                $originalRecord=GuardPath (Join-Path $folder 'originals/root/install.json') $script:installRoot
+                ConfirmClientUpgrade $originalRecord $live
+            }
             $expected.Add("originals/$($entry.space)/$($entry.relative)")
         } else {
             Require (!(Test-Path -LiteralPath $live)) "New file remains after rollback: $live"
@@ -210,6 +247,10 @@ if($Action -in @('Install','Uninstall')){
     if(!$lockHeld){$lockMutex.Dispose();throw 'Another workshop deployment is active for this installation'}
 }
 try {
+foreach($pending in 'install.pending.json','state/client-backup.pending.json','updates/journal.json') {
+    $pendingPath=GuardPath (Join-Path $installRoot $pending) $installRoot
+    Require (!(Test-Path -LiteralPath $pendingPath)) "Pending SoloStone update. Finish it in the original launcher before continuing: $pending"
+}
 $installFile=GuardPath (Join-Path $installRoot 'install.json') $installRoot
 $appMarker=GuardPath (Join-Path $installRoot 'app/.solostone-app') $installRoot
 $appPayloadFile=GuardPath (Join-Path $installRoot 'app/payload.json') $installRoot

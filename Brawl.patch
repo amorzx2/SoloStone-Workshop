@@ -900,7 +900,7 @@ diff --git a/src/workshop/native/NativeBattle.cs b/src/workshop/native/NativeBat
 new file mode 100644
 --- /dev/null
 +++ b/src/workshop/native/NativeBattle.cs
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,249 @@
 +// SPDX-License-Identifier: AGPL-3.0-only
 +#if WORKSHOP_NATIVE_BATTLE
 +using System;
@@ -955,10 +955,11 @@ new file mode 100644
 +    }
 +
 +    internal static void Start(EngineGame game, Action settle, Action onReturn = null,
-+        string opponentName = null, int boardId = 0, string playerHeroSkin = null, SceneMgr.Mode returnScene = SceneMgr.Mode.ADVENTURE)
++        string opponentName = null, int boardId = 0, string playerHeroSkin = null,
++        SceneMgr.Mode returnScene = SceneMgr.Mode.ADVENTURE, ChapterBacks? chapterBacks = null)
 +    {
 +        if (battle != null) throw new InvalidOperationException("上一场章节对局仍在结束，请稍后重试。");
-+        var match = ClientBridge.PrepareChapterMatch(game, opponentName, boardId, playerHeroSkin);
++        var match = ClientBridge.PrepareChapterMatch(game, opponentName, boardId, playerHeroSkin, chapterBacks);
 +        var current = new Battle { Match = match, Settle = settle, OnReturn = onReturn, ReturnScene = returnScene };
 +        battle = current;
 +        try
@@ -1115,14 +1116,14 @@ new file mode 100644
 +internal static partial class ClientBridge
 +{
 +    internal static NativeMatch PrepareChapterMatch(EngineGame game, string opponentName, int boardId,
-+        string playerHeroSkin = null)
++        string playerHeroSkin = null, ChapterBacks? chapterBacks = null)
 +    {
 +        EnsureCanStart();
 +        // The ladder retains the completed match for its post-game UI. Once back in
 +        // Adventures it no longer owns the board. Never dislodge a pending/live match.
 +        if (staged && match?.Game?.State != State.COMPLETE)
 +            throw new InvalidOperationException("原生棋盘仍在准备或关闭，请稍后重试。");
-+        var prepared = new NativeMatch(Send, game, opponentName, boardId, playerHeroSkin);
++        var prepared = new NativeMatch(Send, game, opponentName, boardId, playerHeroSkin, chapterBacks);
 +        string missing = game.IdEntityDic.Values.Where(entity => entity.Card?.Type is not (CardType.GAME or CardType.PLAYER))
 +            .Select(entity => entity.Card?.Id)
 +            .Where(id => !string.IsNullOrEmpty(id)).Distinct(StringComparer.Ordinal)
@@ -1247,7 +1248,7 @@ diff --git a/src/workshop/native/NativeBattleMatch.cs b/src/workshop/native/Nati
 new file mode 100644
 --- /dev/null
 +++ b/src/workshop/native/NativeBattleMatch.cs
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,116 @@
 +// SPDX-License-Identifier: AGPL-3.0-only
 +#if WORKSHOP_NATIVE_BATTLE
 +using System;
@@ -1256,13 +1257,50 @@ new file mode 100644
 +using SabberStoneCore.Enums;
 +using EngineGame = SabberStoneCore.Model.Game;
 +
++// This value travels with one encounter. The deck chooser can close or change
++// selection before the native board sends its first CreateGame packet.
++internal readonly struct ChapterBacks
++{
++    internal readonly long? Deck;
++    internal readonly int Boss;
++    internal ChapterBacks(long? deck, int boss) { Deck = deck; Boss = boss; }
++
++    // Fixed chapters often have no boss back in ADVENTURE_DATA. Only then
++    // use a Workshop theme. These are presentation choices, not unlocks.
++    internal static int Resolve(int adventure, int mode, int wing, int configured, Func<int, bool> available)
++    {
++        if (configured > 0 && available(configured)) return configured;
++        bool heroic = mode == 3;
++        int theme = adventure switch
++        {
++            3 => heroic ? 7 : 6,       // Naxxramas
++            4 => heroic ? 21 : 19,    // Blackrock Mountain
++            8 => heroic ? 37 : 36,    // League of Explorers
++            10 => heroic ? 53 : 56,   // Karazhan
++            245 => 510,               // Returning player
++            402 => 8,                 // Icecrown
++            557 => wing >= 2363 && wing <= 2366 ? 190 : 189, // E.V.I.L. / Explorers
++            606 => 200,               // Outland prologue
++            617 or 636 => 203,        // Trial by Felfire
++            644 => wing == 2766 ? 338 : 451, // Faelin / Book of Heroes
++            669 => 309,               // Year of the Gryphon
++            894 => 346,               // Death Knight prologue
++            _ => 0
++        };
++        return theme > 0 && available(theme) ? theme : 0;
++    }
++}
++
 +public sealed partial class NativeMatch
 +{
 +    internal NativeMatch(Action<int, IProtoBuf> send, EngineGame game, string opponentName, int boardId)
 +        : this(send, game, opponentName, boardId, null) { }
 +
 +    internal NativeMatch(Action<int, IProtoBuf> send, EngineGame game, string opponentName, int boardId,
-+        string playerHeroSkin) : this(send)
++        string playerHeroSkin) : this(send, game, opponentName, boardId, playerHeroSkin, null) { }
++
++    internal NativeMatch(Action<int, IProtoBuf> send, EngineGame game, string opponentName, int boardId,
++        string playerHeroSkin, ChapterBacks? chapterBacks) : this(send)
 +    {
 +        if (game == null || game.State != State.INVALID || game.PowerHistory == null
 +            || game.Player1.Hero == null || game.Player2.Hero == null)
@@ -1273,6 +1311,13 @@ new file mode 100644
 +        var humanDeck = human.DeckZone.Select(card => card.Card.Id).ToArray();
 +        var npcDeck = npc.DeckZone.Select(card => card.Card.Id).ToArray();
 +        seed = unchecked((int)game.Seed);
++        // A prebuilt chapter game skips NativeMatch.PrepareStart. Mirror its
++        // deterministic back selection without touching gameplay RNG or saves.
++        if (chapterBacks is ChapterBacks backs && CosmeticsProfile?.Invoke() is LocalProfile profile)
++        {
++            var rng = new Random(CardBackSeed(seed));
++            cosmeticCardBack = backs.Deck is long id ? profile.DeckCardBack(id, rng) : profile.MatchCardBack(rng);
++        }
 +        IsWild = game.FormatType == FormatType.FT_WILD;
 +        EngineStartHero = human.Hero.Card.Id;
 +        if (!string.IsNullOrEmpty(playerHeroSkin)
@@ -1291,6 +1336,7 @@ new file mode 100644
 +            NpcDeck = npcDeck,
 +            NpcHasNoDeck = npcDeck.Length == 0,
 +            NpcName = opponentName,
++            NpcCardBack = chapterBacks?.Boss ?? 0,
 +            BoardId = boardId
 +        };
 +        OpponentName = OpponentPlateName = opponentName ?? npc.Hero.Card.Name;
@@ -2457,9 +2503,9 @@ new file mode 100644
 +    // Resolve the modifier snapshot before the engine creates card entities.
 +    internal static Action<SabberStoneCore.Config.GameConfig,bool> ConfigureLoadout { get; set; }
 +
-+    static void Play(int scenario,LocalDeck deck,string playerHeroSkin)
++    static void Play(int scenario,LocalDeck deck,string playerHeroSkin,ChapterBacks backs)
 +    {
-+        if(remixed.Contains(scenario)){NativeRemix.Play(scenario,deck,playerHeroSkin);return;}
++        if(remixed.Contains(scenario)){NativeRemix.Play(scenario,deck,playerHeroSkin,backs);return;}
 +        var entry=missions[scenario];
 +        var run=Run(entry.Chapter);
 +        var fight=run.Begin(entry.Stage,run.HasOpening(entry.Stage),selectedDeck:PlayerCards(deck),sideboards:deck?.Sideboards);
@@ -2467,7 +2513,7 @@ new file mode 100644
 +            if(!fight.Replay && !run.Settle(fight)) throw new IOException("冒险进度已变化，请重新进入章节。");
 +            progress.Remove(entry.Chapter);
 +            NativeChooser.PrepareReturnToAdventure(scenario, fight.Game.Player1.PlayState == SabberStoneCore.Enums.PlayState.WON);
-+        },null,BossName(run.Boss(entry.Stage)),playerHeroSkin:deck==null?null:playerHeroSkin);
++        },null,BossName(run.Boss(entry.Stage)),playerHeroSkin:deck==null?null:playerHeroSkin,chapterBacks:backs);
 +        log.LogInfo("NATIVE CHAPTER starting="+scenario);
 +    }
 +}
@@ -2477,7 +2523,7 @@ diff --git a/src/workshop/native/NativeChooser.cs b/src/workshop/native/NativeCh
 new file mode 100644
 --- /dev/null
 +++ b/src/workshop/native/NativeChooser.cs
-@@ -0,0 +1,599 @@
+@@ -0,0 +1,605 @@
 +// SPDX-License-Identifier: AGPL-3.0-only
 +using System;
 +using System.Collections.Generic;
@@ -2491,7 +2537,7 @@ new file mode 100644
 +    private static Func<int, bool> supportsScenario;
 +    private static Func<int, bool> canPlayScenario;
 +    private static Func<int, bool> defeatedScenario;
-+    private static Action<int, LocalDeck, string> playScenario;
++    private static Action<int, LocalDeck, string, ChapterBacks> playScenario;
 +    private static int returnScenario, replayMission;
 +    private static int selectedStoryWing;
 +    private static int selectedStoryAdventure;
@@ -2499,7 +2545,7 @@ new file mode 100644
 +    private static ILookup<int, ScenarioDbfRecord> scenariosByAdventure;
 +
 +    internal static void Install(Harmony harmony, ManualLogSource logger, Func<int, bool> supportsScenario,
-+        Action<int, LocalDeck, string> playScenario, Func<int, bool> hasDefeatedScenario = null, Func<int, bool> canPlayScenario = null)
++        Action<int, LocalDeck, string, ChapterBacks> playScenario, Func<int, bool> hasDefeatedScenario = null, Func<int, bool> canPlayScenario = null)
 +    {
 +        NativeChooser.supportsScenario = supportsScenario ?? throw new ArgumentNullException(nameof(supportsScenario));
 +        NativeChooser.playScenario = playScenario ?? throw new ArgumentNullException(nameof(playScenario));
@@ -2946,7 +2992,13 @@ new file mode 100644
 +                string heroSkin = deck == null ? null : NativeUIProbe.SelectedAdventureHeroSkin(selected, deck);
 +                log?.LogInfo("NATIVE CHOOSER native play adventure=" + adventure + " mode=" + mode + " scenario=" + scenario
 +                    + " hero=" + (deck?.Hero ?? "mission") + " skin=" + (heroSkin ?? "base") + " cards=" + (deck?.CardIds.Count ?? 0));
-+                playScenario(scenario, deck, heroSkin);
++                var data = GameDbf.AdventureData?.GetRecord(row => row.AdventureId == mission.AdventureId
++                    && row.ModeId == mission.ModeId);
++                int bossBack = ChapterBacks.Resolve(mission.AdventureId, mission.ModeId, mission.WingId,
++                    data?.BossCardBack ?? 0, id => GameDbf.CardBack?.GetRecord(id) is
++                        { Enabled: true, IsRandomCardBack: false } back && !string.IsNullOrEmpty(back.PrefabName));
++                // A supplied deck must never inherit the last deck clicked in the tray.
++                playScenario(scenario, deck, heroSkin, new ChapterBacks(deck == null ? (long?)null : selected.ID, bossBack));
 +                return false;
 +            }
 +            log?.LogWarning("NATIVE CHOOSER scenario unavailable: " + scenario);
@@ -3143,7 +3195,7 @@ new file mode 100644
 +        return entry.Stage <= current.Cleared + 1 || current.Won(entry.Stage);
 +    }
 +
-+    internal static void Play(int scenario, LocalDeck deck, string playerHeroSkin)
++    internal static void Play(int scenario, LocalDeck deck, string playerHeroSkin, ChapterBacks backs)
 +    {
 +        if (!missions.TryGetValue(scenario, out var entry))
 +            throw new InvalidOperationException("当前离线版本尚未开放这一关。");
@@ -3157,7 +3209,7 @@ new file mode 100644
 +            progress.Remove(entry.Chapter);
 +            NativeChooser.PrepareReturnToAdventure(scenario, fight.Game.Player1.PlayState == SabberStoneCore.Enums.PlayState.WON);
 +        }, opponentName: NativeChapters.BossName(run.Boss(entry.Stage)),
-+           playerHeroSkin: deck == null ? null : playerHeroSkin);
++           playerHeroSkin: deck == null ? null : playerHeroSkin, chapterBacks: backs);
 +    }
 +
 +    private static RemixRun.Progress ReadProgress(string chapter)
