@@ -2,7 +2,7 @@ diff --git a/src/workshop/launcher/WorkshopHome.cs b/src/workshop/launcher/Works
 new file mode 100644
 --- /dev/null
 +++ b/src/workshop/launcher/WorkshopHome.cs
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,188 @@
 +// SPDX-License-Identifier: AGPL-3.0-only
 +using System;
 +using System.Diagnostics;
@@ -17,11 +17,11 @@ new file mode 100644
 +[assembly: AssemblyProduct("单机炉石 · 对局工坊")]
 +[assembly: AssemblyCompany("维泽煎熬")]
 +[assembly: AssemblyVersion("1.1.0.0")]
-+[assembly: AssemblyFileVersion("1.1.0.0")]
++[assembly: AssemblyFileVersion("1.1.3.0")]
 +
 +internal sealed class WorkshopHome : Form
 +{
-+    const string Caption="单机炉石 · 工坊版 1.1";
++    const string Caption="单机炉石 · 工坊版 1.1.3";
 +    static readonly Color Ink=Color.FromArgb(15,27,38),Panel=Color.FromArgb(28,47,62),
 +        TextColor=Color.FromArgb(240,245,245),Soft=Color.FromArgb(178,203,209),
 +        Gold=Color.FromArgb(253,204,127),Teal=Color.FromArgb(113,219,201);
@@ -30,8 +30,22 @@ new file mode 100644
 +    readonly Label status;
 +    bool playing;
 +    string activity;
-+    string App { get {return Path.Combine(root,"app","SoloStone.exe");} }
-+    bool Installed {get{return File.Exists(App) && File.Exists(Path.Combine(root,"install.json"));}}
++    bool Portable {get{return !Directory.Exists(Path.Combine(root,"app"));}}
++    string App { get {return Path.Combine(root,Portable?"workshop-launcher-081":"app","SoloStone.exe");} }
++    bool Installed {get{
++        try {
++            if(!File.Exists(App) || !File.Exists(Path.Combine(root,"install.json")))return false;
++            if(!Portable)return true;
++            string dir=Path.GetDirectoryName(App);
++            string owner=File.ReadAllText(Path.Combine(dir,".workshop-install-id")).Trim();
++            Guid id;
++            if(!Guid.TryParseExact(owner,"N",out id) || owner!=File.ReadAllText(Path.Combine(root,"state","appcontainer.id")))return false;
++            if(((File.GetAttributes(dir)|File.GetAttributes(App))&FileAttributes.ReparsePoint)!=0)return false;
++            using(var stream=File.OpenRead(App))
++            using(var sha=System.Security.Cryptography.SHA256.Create())
++                return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","")=="08725EB1BBF028169F859D057316327EADDC866231597379E0E3AB57B96C2B48";
++        } catch(IOException){return false;} catch(UnauthorizedAccessException){return false;}
++    }}
 +    ProcessStartInfo GameCommand()
 +    {
 +        // The normal launcher retains all its own checks, offline isolation and save picker.
@@ -68,7 +82,7 @@ new file mode 100644
 +        FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
 +        Line("对 局 工 坊   /   离 线 版    ·    维泽煎熬",39,28,380,32,16,Teal,true);
 +        Line("单机炉石",34,80,405,86,60,TextColor,true);
-+        Line("工坊版   1.1",40,172,360,41,24,Gold,true);
++        Line("工坊版   1.1.3",40,172,360,41,24,Gold,true);
 +        Line("普通对战    /    竞技场    /    冒险    /    同屏合作",40,222,510,37,17,Soft,false);
 +        start=Make("开始游戏",42,291,312,68,Gold,Ink,23);
 +        modifier=Make("修改器",369,291,180,68,Panel,TextColor,18);
@@ -81,7 +95,7 @@ new file mode 100644
 +            } catch(Exception e){Notice(e.Message);}
 +        };
 +        about.Click+=delegate {
-+            Notice("单机炉石 · 工坊版 1.1\r\n\r\n本地维护版沿用 SoloStone 0.8.1 的离线运行和存档功能。工坊版与基础项目独立编号。在「我的收藏」编辑套牌，在「其他模式 → 单人冒险」选关。固定冒险按当前存档记录进度，部分牌组与规则采用本地改编，不发放线上奖励。\r\n\r\n工坊版维护与冒险适配  ·  维泽煎熬\r\n基础项目  ·  KeyStarr 和 SoloStone 贡献者\r\n对局引擎  ·  SabberStone 团队、darkfriend77、rnilva 等\r\n简中补丁  ·  MyMasterYi\r\n\r\n原作者声明和许可见本目录 CREDITS.md 及对应项目文件。");
++            Notice("单机炉石 · 工坊版 1.1.3\r\n\r\n单机对局中点齿轮旁的 1× 或 2× 切换速度，每局默认 1×。\r\n\r\n本地维护版沿用 SoloStone 0.8.1 的离线运行和存档功能。工坊版与基础项目独立编号。在「我的收藏」编辑套牌，在「其他模式 → 单人冒险」选关。固定冒险按当前存档记录进度，部分牌组与规则采用本地改编，不发放线上奖励。\r\n\r\n工坊版维护与冒险适配  ·  维泽煎熬\r\n基础项目  ·  KeyStarr 和 SoloStone 贡献者\r\n对局引擎  ·  SabberStone 团队、darkfriend77、rnilva 等\r\n简中补丁  ·  MyMasterYi\r\n\r\n原作者声明和许可见本目录 CREDITS.md 及对应项目文件。");
 +        };
 +        RefreshState();
 +    }
@@ -852,7 +866,7 @@ new file mode 100644
 +using System.Windows.Forms;
 +using System.Runtime.InteropServices;
 +using System.Threading;
-+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
++[assembly: System.Reflection.AssemblyFileVersion("1.1.3.0")]
 +[assembly: System.Reflection.AssemblyCompany("维泽煎熬")]
 +
 +partial class Studio:Form {
@@ -930,11 +944,11 @@ new file mode 100644
 + ListView units,cards;TextBox query;ComboBox type;Label detail,found;
 + List<Chip> zoneBtns=new List<Chip>();Panel[] tools=new Panel[3];System.Windows.Forms.Timer timer;
 + public Studio(string data,bool sample=false){
-+  folder=data;preview=sample;Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);Text="单机炉石  ·  对局工坊     1.1";Font=F(10);BackColor=bg;ForeColor=white;DoubleBuffered=true;AutoScaleMode=AutoScaleMode.None;StartPosition=FormStartPosition.CenterScreen;
++  folder=data;preview=sample;Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);Text="单机炉石  ·  对局工坊     1.1.3";Font=F(10);BackColor=bg;ForeColor=white;DoubleBuffered=true;AutoScaleMode=AutoScaleMode.None;StartPosition=FormStartPosition.CenterScreen;
 +  ClientSize=new Size(Math.Min(1100,Screen.PrimaryScreen.WorkingArea.Width-28),Math.Min(738,Screen.PrimaryScreen.WorkingArea.Height-54));MinimumSize=new Size(980,674);
 +  var bar=Box(this,0,0,166,ClientSize.Height,rail);bar.Anchor=AnchorStyles.Left|AnchorStyles.Top|AnchorStyles.Bottom;
 +  var logo=Box(bar,13,19,49,48,rail);logo.Paint+=Crest;
-+  L(bar,"对局工坊",64,18,98,29,13,white,true);L(bar,"单机炉石 1.1",66,46,98,19,8.3f,dim);
++  L(bar,"对局工坊",64,18,98,29,13,white,true);L(bar,"单机炉石 1.1.3",66,46,98,19,8.3f,dim);
 +  L(bar,"对局工具",22,89,114,22,9,dim,true);
 +  string[] sections={"对局概览","手牌与随从","跨职业组牌","生成卡库","趣味玩法","强力模式","开局增益","英雄技能"};
 +  for(int i=0;i<sections.Length;i++){int ix=i;var n=Btn(bar,sections[i],12,i==5?477:i==6?365:i==7?413:125+i*48,142,42,()=>ShowPage(ix),rail,white);n.icon=i;nav.Add(n);}
@@ -1677,13 +1691,13 @@ new file mode 100644
 +    Guid uid;
 +    if(!Guid.TryParseExact(identity,"N",out uid) ||
 +        !string.Equals(Path.GetFullPath((string)record["root"]).TrimEnd('\\'),Path.GetFullPath(root).TrimEnd('\\'),StringComparison.OrdinalIgnoreCase) ||
-+        File.ReadAllText(Path.Combine(root,"app",".solostone-app")).Trim()!=identity ||
++        File.ReadAllText(Directory.Exists(Path.Combine(root,"app"))?Path.Combine(root,"app",".solostone-app"):Path.Combine(root,"workshop-launcher-081",".workshop-install-id")).Trim()!=identity ||
 +        File.ReadAllText(Path.Combine(client,".solostone-client")).Trim()!=identity)throw new InvalidDataException("离线副本标识不一致。");
 +    string dir=Path.Combine(client,"BepInEx","config","SoloPanel");
 +    if(!File.Exists(Path.Combine(dir,"display.tsv")) || !File.Exists(Path.Combine(dir,"catalog27.tsv")) ||
 +       !File.Exists(Path.Combine(client,"BepInEx","plugins","DuelPanel.dll")))throw new FileNotFoundException("请先完整安装工坊补丁。");
 +    Application.Run(new Studio(dir));GC.KeepAlive(mutex);
-+   }catch(Exception e){MessageBox.Show("对局工坊无法打开。请检查离线安装记录。\r\n"+e.Message,"工坊 1.1");}
++   }catch(Exception e){MessageBox.Show("对局工坊无法打开。请检查离线安装记录。\r\n"+e.Message,"工坊 1.1.3");}
 +  }
 + }
 +}

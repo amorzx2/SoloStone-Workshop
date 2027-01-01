@@ -78,9 +78,9 @@ function ValidateJournalTargets($result,[bool]$requireOutput) {
     # A modified journal must never redirect recovery into saves or other files.
     $allowed=@(
         'client|BepInEx/plugins/SoloStone.Plugin.dll',
-        'root|app/payload/BepInEx/plugins/SoloStone.Plugin.dll',
+        "root|$script:appFolder/payload/BepInEx/plugins/SoloStone.Plugin.dll",
         'client|BepInEx/plugins/SabberStoneCore.dll',
-        'root|app/payload/BepInEx/plugins/SabberStoneCore.dll',
+        "root|$script:appFolder/payload/BepInEx/plugins/SabberStoneCore.dll",
         'client|BepInEx/plugins/DuelPanel.dll',
         'client|BepInEx/config/SoloPanel/display.tsv',
         'client|BepInEx/config/SoloPanel/catalog27.tsv',
@@ -88,7 +88,7 @@ function ValidateJournalTargets($result,[bool]$requireOutput) {
         'client|BepInEx/config/SoloPanel/ai27.tsv',
         'client|BepInEx/config/SoloPanel/ideas.tsv',
         'root|install.json',
-        'root|app/payload.json'
+        "root|$script:appFolder/payload.json"
     )
     $actual=@($result.targets|ForEach-Object { "$($_.space)|$($_.relative)" })
     Require ($result.backupComplete -eq $true -and
@@ -228,7 +228,7 @@ function CheckRunning([string]$install,[string]$client) {
     foreach($process in @(Get-Process -Name 'Hearthstone','SoloStone' -ErrorAction SilentlyContinue)) {
         $file=$null
         try {$file=$process.Path} catch {}
-        if(!$file -or $file.StartsWith($install+'\',[StringComparison]::OrdinalIgnoreCase) -or
+        if(!$file -or ($script:appFolder -eq 'workshop-launcher-081' -and $process.ProcessName -eq 'SoloStone') -or $file.StartsWith($install+'\',[StringComparison]::OrdinalIgnoreCase) -or
            $file.StartsWith($client+'\',[StringComparison]::OrdinalIgnoreCase)){
             throw "Close the offline game or launcher first: $($process.ProcessName)"
         }
@@ -252,9 +252,17 @@ foreach($pending in 'install.pending.json','state/client-backup.pending.json','u
     Require (!(Test-Path -LiteralPath $pendingPath)) "Pending SoloStone update. Finish it in the original launcher before continuing: $pending"
 }
 $installFile=GuardPath (Join-Path $installRoot 'install.json') $installRoot
-$appMarker=GuardPath (Join-Path $installRoot 'app/.solostone-app') $installRoot
-$appPayloadFile=GuardPath (Join-Path $installRoot 'app/payload.json') $installRoot
-$releaseFile=GuardPath (Join-Path $installRoot 'app/release.json') $installRoot
+$standardApp=GuardPath (Join-Path $installRoot 'app') $installRoot
+$script:appFolder=if(Test-Path -LiteralPath $standardApp){'app'}else{'workshop-launcher-081'}
+$portable=$appFolder -eq 'workshop-launcher-081'
+$ownership=if($portable){'.workshop-install-id'}else{'.solostone-app'}
+$appMarker=GuardPath (Join-Path $installRoot "$appFolder/$ownership") $installRoot
+$appPayloadFile=GuardPath (Join-Path $installRoot "$appFolder/payload.json") $installRoot
+$releaseFile=GuardPath (Join-Path $installRoot "$appFolder/release.json") $installRoot
+if($portable) {
+    $portableExe=GuardPath (Join-Path $installRoot "$appFolder/SoloStone.exe") $installRoot
+    Require (SameHash $portableExe '08725eb1bbf028169f859d057316327eaddc866231597379e0e3ab57b96c2b48') '请通过一键启动准备并校验工坊专用启动器，原解压版文件不受影响。'
+}
 $install=Get-Content -LiteralPath $installFile -Raw -Encoding utf8|ConvertFrom-Json -AsHashtable
 $release=Get-Content -LiteralPath $releaseFile -Raw -Encoding utf8|ConvertFrom-Json -AsHashtable
 $appPayload=Get-Content -LiteralPath $appPayloadFile -Raw -Encoding utf8|ConvertFrom-Json -AsHashtable
@@ -275,7 +283,7 @@ Require (Test-Path -LiteralPath $clientRoot -PathType Container) 'Offline client
 NoLinkedAncestors $clientRoot
 $clientMarker=GuardPath (Join-Path $clientRoot '.solostone-client') $clientRoot
 Require ((Get-Content -LiteralPath $clientMarker -Raw -Encoding utf8).Trim() -eq $installId) 'Client marker mismatch'
-Require ((Full (Join-Path $installRoot 'app')) -ne $clientRoot) 'Invalid client root'
+Require ((Full (Join-Path $installRoot $appFolder)) -ne $clientRoot) 'Invalid client root'
 
 foreach($entry in $install.identityFiles.GetEnumerator()) {
     $path=GuardPath (Join-Path $clientRoot $entry.Key) $clientRoot
@@ -284,7 +292,7 @@ foreach($entry in $install.identityFiles.GetEnumerator()) {
 foreach($name in $pluginNames) {
     $rel="BepInEx/plugins/$name"
     $clientFile=GuardPath (Join-Path $clientRoot $rel) $clientRoot
-    $payloadFile=GuardPath (Join-Path $installRoot ("app/payload/"+$rel)) $installRoot
+    $payloadFile=GuardPath (Join-Path $installRoot ("$appFolder/payload/"+$rel)) $installRoot
     $expected=$install.payload.files[$rel]
     Require ($expected -and $expected -eq $appPayload.files[$rel] -and
              $expected -eq $(if($name -eq 'SabberStoneCore.dll'){$install.payload.engineSha256}else{$install.payload.pluginSha256}) -and
@@ -302,7 +310,7 @@ foreach($rel in @($install.files.Keys)){
 $clientPlugins=GuardPath (Join-Path $clientRoot 'BepInEx/plugins') $clientRoot
 $extra=@(Get-ChildItem -LiteralPath $clientPlugins -File -Filter '*.dll'|Where-Object Name -NotIn @('SoloStone.Plugin.dll','SabberStoneCore.dll','DuelPanel.dll'))
 Require ($extra.Count -eq 0) "Unrecognized client plugins: $($extra.Name -join ', ')"
-$appPlugins=GuardPath (Join-Path $installRoot 'app/payload/BepInEx/plugins') $installRoot
+$appPlugins=GuardPath (Join-Path $installRoot "$appFolder/payload/BepInEx/plugins") $installRoot
 $appExtra=@(Get-ChildItem -LiteralPath $appPlugins -File -Filter '*.dll'|Where-Object Name -NotIn $pluginNames)
 Require ($appExtra.Count -eq 0) "Unrecognized launcher payload plugins: $($appExtra.Name -join ', ')"
 
@@ -378,13 +386,13 @@ foreach($name in $pluginNames){
 $targetSpecs=[Collections.Generic.List[hashtable]]::new()
 foreach($name in $pluginNames){
     $targetSpecs.Add(@{space='client';relative="BepInEx/plugins/$name";source="plugins/$name"})
-    $targetSpecs.Add(@{space='root';relative="app/payload/BepInEx/plugins/$name";source="plugins/$name"})
+    $targetSpecs.Add(@{space='root';relative="$appFolder/payload/BepInEx/plugins/$name";source="plugins/$name"})
 }
 $targetSpecs.Add(@{space='client';relative='BepInEx/plugins/DuelPanel.dll';source='plugins/DuelPanel.dll'})
 foreach($name in @('display.tsv','catalog27.tsv','treasures.tsv','ai27.tsv','ideas.tsv')){
     $targetSpecs.Add(@{space='client';relative="BepInEx/config/SoloPanel/$name";source="config/$name"})
 }
-foreach($meta in @('install.json','app/payload.json')){
+foreach($meta in @('install.json',"$appFolder/payload.json")){
     $targetSpecs.Add(@{space='root';relative=$meta;source=$null})
 }
 $isCurrent=$true

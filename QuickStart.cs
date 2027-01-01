@@ -19,17 +19,26 @@ using Microsoft.Win32;
 
 namespace SoloStoneWorkshop
 {
-    internal enum Route { Fresh, Protect, Install, Resume, Play }
+    internal enum Route { Fresh, Protect, Install, Resume, Play, Portable }
     internal sealed class PlayerInstall
     {
         internal readonly string Home, Tools, Build;
         internal readonly string Kit;
-        internal string App { get { return Path.Combine(Home, "app", "SoloStone.exe"); } }
+        const string Bundle = "workshop-launcher-081";
+        const string BundleId = ".workshop-install-id";
+        const string ZipName = "SoloStone-0.8.1.zip";
+        const string ZipUrl = "https://github.com/KeyStarr/SoloStone/releases/download/v0.8.1/SoloStone-0.8.1.zip";
+        const string ZipHash = "b5194e7d21dbaf6d3163bbe4df8ddb225a558684b938488c5b72aba35807aa19";
+        const string FullBundleHash = "ce6cb73b34f7e760488d15e88566c9c9bd10df6ffe2b47ab9b55f5b6212bfb30";
+        const string RuntimeHash = "80668e6af0abcde03a79a26dfc5018e8134e47ee1cd4cae7b51f01c05ff77616";
+        internal bool Unpacked { get { return File.Exists(Path.Combine(Home,"install.json")) && !Directory.Exists(Path.Combine(Home,"app")); } }
+        internal string LauncherDir { get { return Path.Combine(Home, Unpacked ? Bundle : "app"); } }
+        internal string App { get { return Path.Combine(LauncherDir, "SoloStone.exe"); } }
         internal string InstalledHome { get { return Path.Combine(Build, "工坊启动器 1.1", "单机炉石工坊版.exe"); } }
         internal string Panel { get { return Path.Combine(Build, "对局修改器", "单机炉石对局修改器.exe"); } }
         internal string SavesTool { get { return Path.Combine(Build, "修改器", "单机炉石修改器.exe"); } }
         internal string Journal { get { return Path.Combine(Home, "workshop-1.1-recovery", "journal.json"); } }
-        internal const string Package = "332b3e36465243e1ed85bb01b43f73f592948ef3b243c14b361b714cc56978f7";
+        internal const string Package = "fa46ff15f2ce8bbfa9f117fa918a004cfaf4d4219e28f4fd36fd5ae34eb1cbbf";
         
         internal const string AssemblyDigest = "2408c5eae3d5ab083b8b290a7278147159e79a3c6e72e1d922ef44028ed16afb";
         internal const string AssemblyDigest3722 = "65e8b8e52c0cf9a62da3c9e649dfd470dbb3b1d64ba9f2fe772245b7e9b60b88";
@@ -54,7 +63,7 @@ namespace SoloStoneWorkshop
             Kit = Path.GetFullPath(kit);
             Home = Path.Combine(local, "SoloStone");
             Tools = Path.Combine(local, "SoloStoneWorkshop", "runtime11");
-            Build = Path.Combine(local, "SoloStoneWorkshop", "1.1.1");
+            Build = Path.Combine(local, "SoloStoneWorkshop", "1.1.3");
         }
         internal static string Hex(byte[] d) { return BitConverter.ToString(d).Replace("-", "").ToLowerInvariant(); }
         internal static string Digest(string path) {
@@ -93,7 +102,7 @@ namespace SoloStoneWorkshop
             }
         }
         internal static void CheckHearthstone(string client) {
-            const string mismatch = "客户端与工坊 1.1.1 不匹配。仅核验过指定的 37.0.0 和 37.2.2.260747.258741。请保留现有游戏。";
+            const string mismatch = "客户端与工坊 1.1.3 不匹配。仅核验过指定的 37.0.0 和 37.2.2.260747.258741。请保留现有游戏。";
             Need(!String.IsNullOrWhiteSpace(client) && Path.IsPathRooted(client), "请选择本机炉石传说的安装目录。");
             Plain(client);
             string asm=Path.Combine(client, "Hearthstone_Data", "Managed", "Assembly-CSharp.dll");
@@ -139,11 +148,19 @@ namespace SoloStoneWorkshop
             var record = Path.Combine(Home, "install.json");
             var manifest = Path.Combine(Build,"build-manifest.json");
             if (!File.Exists(record)) {
-                Need(!File.Exists(Journal) && !Directory.Exists(Build) && !File.Exists(manifest) && !Directory.Exists(Path.Combine(Home,"client")), "检测到未完成或已有的离线安装。请先用原 SoloStone 启动器检查，勿重复安装。");
+                Need(!File.Exists(Journal) && !Directory.Exists(Build) && !File.Exists(manifest) && !Directory.Exists(Path.Combine(Home,"client")) && !Directory.Exists(Path.Combine(Home,Bundle)), "检测到未完成或已有的离线安装。请先用原 SoloStone 启动器检查，勿重复安装。");
                 return Route.Fresh;
             }
-            Plain(App);
-            Need(File.Exists(App) && ReadField(record,"releaseVersion")=="0.8.1", "需要 SoloStone 0.8.1。已保留现有安装，未替换任何插件。");
+            Need(ReadField(record,"releaseVersion")=="0.8.1", "安装记录的版本不是 SoloStone 0.8.1，请先核对原启动器版本。");
+            Need(String.Equals(Path.GetFullPath(ReadField(record,"root")).TrimEnd('\\'),Path.GetFullPath(Home).TrimEnd('\\'),StringComparison.OrdinalIgnoreCase),
+                 "SoloStone 记录指向另一个安装目录，已保留现有文件。");
+            foreach(var pending in new[]{"install.pending.json",@"state\client-backup.pending.json",@"updates\journal.json"})
+                Need(!File.Exists(Path.Combine(Home,pending)), "上次安装或更新尚未完成，请先打开原 SoloStone 完成处理。");
+            Plain(App); Plain(Path.Combine(Home,"app"));
+            bool zip=Unpacked;
+            bool prepare=zip && !Directory.Exists(LauncherDir);
+            Need(!File.Exists(Path.Combine(Home,"app")) && !File.Exists(LauncherDir),"启动器目录被同名文件占用，已停止。");
+            Need(prepare || File.Exists(App),zip?"工坊专用启动器不完整，请保留目录和存档。":"安装版的 app 文件夹里缺少 SoloStone.exe，请先检查原安装。");
             var client=ReadField(record,"clientPath");
             var source=ReadField(record,"source");
             string id=ReadField(record,"installId");
@@ -151,24 +168,34 @@ namespace SoloStoneWorkshop
                 && !client.StartsWith(@"\\") && !source.StartsWith(@"\\")
                 && !String.Equals(Path.GetFullPath(client).TrimEnd('\\'),Path.GetFullPath(source).TrimEnd('\\'),StringComparison.OrdinalIgnoreCase),
                 "没有确认独立离线副本。请先在 SoloStone 里检查安装。");
-            foreach(var flag in new[]{Path.Combine(client,".solostone-client"),Path.Combine(Home,"app",".solostone-app")}) {
+            var flags=new List<string>{Path.Combine(client,".solostone-client")};
+            if(!prepare)flags.Add(Path.Combine(LauncherDir,zip?BundleId:".solostone-app"));
+            foreach(var flag in flags) {
                 Plain(flag); Need(File.Exists(flag) && File.ReadAllText(flag).Trim()==id, "离线副本与启动器记录不一致。请先检查原安装。");
             }
             var protection = Path.Combine(Home,"state","appcontainer.id");
             Plain(protection);
-            if (!File.Exists(protection)) {
-                if(full) CheckHearthstone(client);
-                return Route.Protect;
-            }
-            Need(new FileInfo(protection).Length==32 && File.ReadAllText(protection)==id, "AppContainer 记录异常。请在 SoloStone 里重新检查隔离设置。");
+            bool needsProtection=!File.Exists(protection);
+            Need(needsProtection || (new FileInfo(protection).Length==32 && File.ReadAllText(protection)==id), "AppContainer 记录异常。请在 SoloStone 里重新检查隔离设置。");
             string recovery=File.Exists(Journal)?ReadField(Journal,"state"):"";
             Need(recovery=="" || recovery=="Installed" || recovery=="Uninstalled" || recovery=="RolledBack", "上次操作尚未结束。请保留恢复目录，先核查原安装。");
             if(full) CheckHearthstone(client);
+            if(prepare) {
+                Need(recovery=="" && !Directory.Exists(Path.GetDirectoryName(Journal)),
+                     "发现旧工坊的回退记录，无法判断原启动器位置。请保留原文件，勿覆盖。");
+                Need(ReadField(record,"schema")=="2","此解压版的安装记录格式暂不受支持。");
+                var payload=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(File.ReadAllText(record))["payload"] as Dictionary<string,object>;
+                Need(payload!=null && Convert.ToString(payload["sourceRevision"])=="0ffe314546a780b715fdbe7841fa9ce1da7858e3" &&
+                     String.Equals(Convert.ToString(payload["pluginSha256"]), OriginalPlugin, StringComparison.OrdinalIgnoreCase) &&
+                     String.Equals(Convert.ToString(payload["engineSha256"]), OriginalEngine, StringComparison.OrdinalIgnoreCase),
+                     "这份解压版的组件与原版 0.8.1 不一致，已有修改会保留。");
+            }
+            if(!prepare && needsProtection)return Route.Protect;
             if(recovery=="Installed" && !File.Exists(manifest))
-                throw new InvalidOperationException("发现已安装的旧版工坊。请用旧版入口回退补丁，然后安装 1.1.1。原存档保留。");
+                throw new InvalidOperationException("发现已安装的旧版工坊。请用旧版入口回退补丁，然后安装 1.1.3。原存档保留。");
             if(File.Exists(manifest)){
                 string key=ReadField(manifest,"sourceKit").ToLowerInvariant();
-                Need(key==Package, "本机已有另一版工坊。请用原版入口回退后再安装 1.1.1。");
+                Need(key==Package, "本机已有另一版工坊。请用原版入口回退后再安装 1.1.3。");
                 if(recovery=="Installed") return Route.Play;
             }
             var plugins=Path.Combine(client,"BepInEx","plugins");
@@ -178,11 +205,15 @@ namespace SoloStoneWorkshop
             Need(recovery!="Installed" && File.Exists(a) && File.Exists(b)
                  && !File.Exists(Path.Combine(plugins,"DuelPanel.dll")) && Digest(a)==OriginalPlugin && Digest(b)==OriginalEngine,
                  "发现已经改过的离线版本，未覆盖。原来就有工坊的玩家请从原入口启动，无需重装。");
+            if(prepare) {
+                Need(!File.Exists(Path.Combine(plugins,"DuelPanel.dll")),"离线副本中已有其他对局插件，未覆盖。");
+                return Route.Portable;
+            }
             if(File.Exists(manifest))return Route.Resume;
             Need(!Directory.Exists(Build), "工坊构建目录已存在但缺少记录。请先保留现场并核查。");
             return Route.Install;
         }
-        internal static string TreeHash(string path) {
+        internal static string TreeHash(string path,bool runtimeOnly=false) {
             Plain(path);
             string root=Path.GetFullPath(path).TrimEnd('\\')+"\\";
             var names=new SortedDictionary<string,string>(StringComparer.Ordinal);
@@ -201,6 +232,10 @@ namespace SoloStoneWorkshop
             using(var buffer=new MemoryStream())
             using(var sha=SHA256.Create()) {
                 foreach(var item in names) {
+                    // Deployment verifies the three mutable payload files against the install and recovery records.
+                    if(runtimeOnly && (item.Key==BundleId || item.Key=="payload.json" ||
+                       item.Key=="payload/BepInEx/plugins/SoloStone.Plugin.dll" ||
+                       item.Key=="payload/BepInEx/plugins/SabberStoneCore.dll"))continue;
                     byte[] name=Encoding.UTF8.GetBytes(item.Key);
                     buffer.Write(name,0,name.Length); buffer.WriteByte(0);
                     using(var file=File.OpenRead(item.Value)) {
@@ -288,9 +323,54 @@ namespace SoloStoneWorkshop
             return exe;
         }
         internal bool HasPowerShell { get { return File.Exists(Path.Combine(Tools,"ps766","pwsh.exe")); } }
+        internal void PreparePortable() {
+            CheckKit();
+            RequireClosed(false);
+            Need(Inspect(true)==Route.Portable,"本机状态已变化，请重新检查。");
+            string record=Path.Combine(Home,"install.json");
+            string id=ReadField(record,"installId"), before=Digest(record);
+            string archive=GetFile(ZipName,ZipUrl,ZipHash,"SoloStone 解压版启动器");
+            string destination=Path.Combine(Home,Bundle);
+            string stage=Path.Combine(Home,Bundle+"-preparing-"+Guid.NewGuid().ToString("N"));
+            Plain(destination); Plain(stage);
+            Need(!Directory.Exists(stage) && !File.Exists(stage),"准备目录发生冲突，请重试。");
+            Report("准备解压版启动器","沿用原单机副本，保留原启动器和存档。",-1);
+            bool staged=false;
+            try {
+                using(var locked=File.Open(archive,FileMode.Open,FileAccess.Read,FileShare.Read))
+                using(var sha=SHA256.Create()) {
+                    Need(Hex(sha.ComputeHash(locked))==ZipHash,"启动器压缩包校验失败，未运行。");
+                    Directory.CreateDirectory(stage); staged=true;
+                    ZipFile.ExtractToDirectory(archive,stage);
+                }
+                Need(TreeHash(stage)==FullBundleHash,"启动器解压校验失败。请重试或检查安全软件的拦截记录。");
+                File.WriteAllText(Path.Combine(stage,BundleId),id,new UTF8Encoding(false));
+                RequireClosed(false);
+                Need(Digest(record)==before && Inspect(true)==Route.Portable && !Directory.Exists(destination),
+                     "准备期间离线安装有变动，未覆盖原目录。请重新检查。");
+                Directory.Move(stage,destination); staged=false;
+            } finally {
+                if(staged && Directory.Exists(stage)) {
+                    Plain(stage);
+                    if(Path.GetDirectoryName(Path.GetFullPath(stage))==Path.GetFullPath(Home) &&
+                       Path.GetFileName(stage).StartsWith(Bundle+"-preparing-",StringComparison.Ordinal)) {
+                        TreeHash(stage);
+                        Directory.Delete(stage,true);
+                    }
+                }
+            }
+            CheckApp();
+        }
         internal void CheckApp() {
-            string release=Path.Combine(Home,"app","release.json");
+            string release=Path.Combine(LauncherDir,"release.json");
             Plain(App);
+            if(Unpacked) {
+                var marker=Path.Combine(LauncherDir,BundleId);
+                Plain(marker);
+                Need(File.Exists(marker) && File.ReadAllText(marker).Trim()==ReadField(Path.Combine(Home,"install.json"),"installId")
+                     && TreeHash(LauncherDir,true)==RuntimeHash,
+                     "工坊专用启动器的文件或安装标识有变化，已停止。原解压版和存档保留。");
+            }
             Need(File.Exists(App) && ReadField(release,"version")=="0.8.1"
               && ReadField(release,"sourceRevision")=="0ffe314546a780b715fdbe7841fa9ce1da7858e3",
               "请先在原 SoloStone 0.8.1 里检查安装。工坊将保留已有文件。");
@@ -390,6 +470,10 @@ namespace SoloStoneWorkshop
                 route=Inspect(true);
                 Need(route!=Route.Fresh,"离线副本还未准备好。下次双击可继续上游向导。");
             }
+            if(route==Route.Portable) {
+                PreparePortable();
+                route=Inspect(true);
+            }
             if(route==Route.Protect) {
                 RequireClosed(false); CheckApp();
                 Report("请设置离线隔离","在 SoloStone 中选择 AppContainer，设置完后关闭窗口。",-1);
@@ -459,7 +543,7 @@ namespace SoloStoneWorkshop
             SuspendLayout();
             AutoScaleMode=AutoScaleMode.Dpi;
             AutoScaleDimensions=new SizeF(96,96);
-            Text="单机炉石工坊版 1.1.1";
+            Text="单机炉石工坊版 1.1.3";
             Font=Face(15);
             BackColor=Paper;
             FormBorderStyle=FormBorderStyle.FixedSingle;
@@ -467,7 +551,7 @@ namespace SoloStoneWorkshop
             ClientSize=new Size(580,458);
             var header=new Panel{BackColor=Navy};
             header.SetBounds(0,0,580,94); Controls.Add(header);
-            eyebrow=Line(header,28,12,520,23,"SOLOSTONE    /    WORKSHOP     1.1.1",13,Color.FromArgb(235,201,136),true);
+            eyebrow=Line(header,28,12,520,23,"SOLOSTONE    /    WORKSHOP     1.1.3",13,Color.FromArgb(235,201,136),true);
             title=Line(header,26,35,528,47,"单机炉石工坊版",26,Color.White,true);
             copy=Line(this,27,105,526,96,"正在检查本机安装…",16,Ink);
             status=Line(this,27,208,526,27,"核对工坊文件",16,Blue,true);
@@ -563,7 +647,7 @@ namespace SoloStoneWorkshop
                         try {PlayerInstall.CheckHearthstone(candidate); source=candidate; break;}
                         catch(Exception ex){Log(ex.Message);}
                     }
-                } else Engine.CheckApp();
+                } else if(route!=Route.Portable) Engine.CheckApp();
             },delegate{
                 ShowRoute(route);
                 if(route==Route.Play && !menu && Engine.HasPowerShell) RunAction("game");
@@ -574,7 +658,11 @@ namespace SoloStoneWorkshop
             Options(false);
             primary.Text="开始准备";secondary.Text="关闭";
             foot.Text="非官方离线单人工坊    ·    仅适配指定的 37.0.0 或 37.2.2 客户端";
-            if(route==Route.Fresh || route==Route.Protect) {
+            if(route==Route.Portable) {
+                title.Text="已识别 SoloStone 解压版";
+                copy.Text="直接沿用已有单机副本和存档，无需重装。\n首次联网获取上游启动器和工坊工具，约 170 MB。\n如出现隔离选项，选 AppContainer 后关闭向导。";
+                UpdateStep("请先退出游戏和 SoloStone","点「开始准备」继续。不会替换你原来解压的启动器。",-2);
+            } else if(route==Route.Fresh || route==Route.Protect) {
                 bool fresh=route==Route.Fresh;
                 title.Text=fresh?"首次使用":"先完成离线隔离";
                 copy.Text=fresh?
@@ -638,7 +726,7 @@ namespace SoloStoneWorkshop
             if(busy)return;
             if(action=="restore" && MessageBox.Show(this,
                 "要还原安装前的插件和配置吗？\n请先退出游戏和相关工具。存档、独立工具与回退备份都会保留。",
-                "确认回退工坊版 1.1.1",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+                "确认回退工坊版 1.1.3",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
             title.Text=action=="game"?"正在启动游戏":(action=="restore"?"回退工坊补丁":"验证本机文件");
             copy.Text=action=="game"?"正在检查离线副本。通过后将由 SoloStone 启动游戏。":"请稍候，正在核对工坊安装与回退记录。";
             UpdateStep("检查安装","正在读取本机文件…",-1);
@@ -673,7 +761,7 @@ namespace SoloStoneWorkshop
         public static string Check(string kit) {
             var engine=new PlayerInstall(kit,Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
             engine.CheckKit();
-            return "PASS 1.1.1 package  "+PlayerInstall.Package;
+            return "PASS 1.1.3 package  "+PlayerInstall.Package;
         }
         public static void Run(string kit,bool showMenu) {
             Application.EnableVisualStyles();

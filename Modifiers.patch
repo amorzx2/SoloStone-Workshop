@@ -1751,9 +1751,9 @@ new file mode 100644
 +using SabberStoneCore.Config;
 +using U=UnityEngine;
 +
-+[BepInPlugin("local.solostone.duelpanel","SoloStone Duel Panel","1.1.0")]
++[BepInPlugin("local.solostone.duelpanel","SoloStone Duel Panel","1.1.3")]
 +[BepInDependency("solostone.plugin")]
-+public sealed class DuelPanel : BaseUnityPlugin {
++public sealed partial class DuelPanel : BaseUnityPlugin {
 +    const BindingFlags Inst=BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
 +    const BindingFlags Stat=BindingFlags.Static|BindingFlags.NonPublic|BindingFlags.Public;
 +    static System.Type bridge=typeof(NativeMatch).Assembly.GetType("ClientBridge",true);
@@ -2362,7 +2362,7 @@ new file mode 100644
 +            if(g==null)next+=0.75f;
 +        }catch(Exception ex){if(logged++<4)Logger.LogError(ex);next+=1;}
 +    }
-+    void OnDestroy(){if(started){active=null;instance=null;try{Write("state.txt","S\t-\t0\t0\t游戏已关闭\t-\t\n");}catch{}}}
++    void OnDestroy(){if(started){EndSpeed();active=null;instance=null;try{Write("state.txt","S\t-\t0\t0\t游戏已关闭\t-\t\n");}catch{}}}
 +}
 +
 +
@@ -6192,4 +6192,209 @@ new file mode 100644
 +UNG_954t1	任务奖励	勇闯安戈洛			50";
 +}
 \ No newline at end of file
+
+diff --git a/src/workshop/plugin/MatchSpeed.cs b/src/workshop/plugin/MatchSpeed.cs
+new file mode 100644
+--- /dev/null
++++ b/src/workshop/plugin/MatchSpeed.cs
+@@ -0,0 +1,199 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++extern alias client;
++using System;
++using System.Reflection;
++using U = UnityEngine;
++using Clock = Blizzard.T5.Core.Time.TimeScaleMgr;
++using Bar = client::BnetBar;
++using Gear = client::BnetBarMenuButton;
++using Button = client::UIBButton;
++using Game = SabberStoneCore.Model.Game;
++
++public sealed partial class DuelPanel
++{
++    // Operate on the native multiplier only. Never alter pause, cinematic scale,
++    // AI scheduling, player settings or the client's temporary speed stack.
++    sealed class SpeedChoice
++    {
++        Clock owner;
++        public bool Fast { get; private set; }
++        public string Label { get { return Fast ? "2×" : "1×"; } }
++        public bool Available(Clock clock)
++        {
++            if (owner != null && (owner != clock || owner.GetTimeScaleMultiplier() != 2f))
++            {
++                owner = null;
++                Fast = false;
++            }
++            return clock != null && (owner == clock || clock.GetTimeScaleMultiplier() == 1f);
++        }
++        public void Suspend(Clock clock)
++        {
++            if (owner == null) return;
++            if (owner == clock && owner.GetTimeScaleMultiplier() == 2f)
++                owner.SetTimeScaleMultiplier(1f);
++            else Fast = false;
++            owner = null;
++        }
++        public void Reset()
++        {
++            if (owner != null) Suspend(Clock.Get());
++            Fast = false;
++        }
++        public void Resume(Clock clock)
++        {
++            if (!Available(clock)) { Fast = false; return; }
++            if (Fast && owner == null)
++            {
++                owner = clock;
++                clock.SetTimeScaleMultiplier(2f);
++            }
++        }
++        public bool Toggle(Clock clock)
++        {
++            if (!Available(clock)) return false;
++            if (Fast) Reset();
++            else { Fast = true; Resume(clock); }
++            return true;
++        }
++    }
++
++    delegate Button MakeSpeedButton(Bar bar, Gear gear, string name, string label, Func<bool> click);
++    delegate void PlaceSpeedButton(Bar bar, Gear gear, Button button, string label, int row);
++    MakeSpeedButton makeSpeed;
++    PlaceSpeedButton placeSpeed;
++    readonly SpeedChoice speed = new SpeedChoice();
++    Game speedGame;
++    Button speedButton;
++    Gear speedGear;
++    int speedFrame = -1, speedWidth, speedHeight;
++    float speedRetry, nextPlacement;
++    string appliedSpeed;
++    bool speedWarned;
++
++    Game SpeedMatch()
++    {
++        if (!started || !isActiveAndEnabled || ownsLiveMatch == null ||
++            !(bool)ownsLiveMatch.GetValue(null, null)) return null;
++        var match = current.GetValue(null) as NativeMatch;
++        var game = match == null ? null : match.Game;
++        if (game == null || !game.History || game.State == SabberStoneCore.Enums.State.COMPLETE)
++            return null;
++        var scene = client::SceneMgr.Get();
++        return scene == null || scene.IsTransitioning() ? null : game;
++    }
++
++    static bool CanShowSpeed(Bar bar, Gear gear)
++    {
++        if (bar == null || gear == null || !gear.gameObject.activeInHierarchy ||
++            !bar.AreButtonsEnabled() || !gear.IsEnabled()) return false;
++        var menu = client::GameMenu.Get();
++        if (menu != null && menu.GameMenuIsShown()) return false;
++        var dialogs = client::DialogManager.Get();
++        if (dialogs != null && dialogs.ShowingDialog()) return false;
++        var inputMgr = client::UniversalInputManager.Get();
++        return inputMgr == null || !inputMgr.IsDialogActive();
++    }
++
++    void DropSpeedButton()
++    {
++        var old = speedButton;
++        speedButton = null;
++        speedGear = null;
++        appliedSpeed = null;
++        if (old != null)
++        {
++            old.gameObject.SetActive(false);
++            U.Object.Destroy(old.gameObject);
++        }
++    }
++    void EndSpeed()
++    {
++        speed.Reset();
++        speedGame = null;
++        DropSpeedButton();
++    }
++    void SpeedError(Exception error)
++    {
++        try { EndSpeed(); } catch { }
++        speedRetry = U.Time.realtimeSinceStartup + 3f;
++        if (speedWarned) return;
++        speedWarned = true;
++        Logger.LogWarning("对局倍速暂不可用 " + error);
++    }
++    bool ChangeSpeed(Button sender)
++    {
++        try
++        {
++            if (sender == null || sender != speedButton || !sender.gameObject.activeInHierarchy ||
++                speedGame == null || !ReferenceEquals(SpeedMatch(), speedGame) ||
++                U.Time.frameCount == speedFrame) return false;
++            var bar = Bar.Get();
++            if (bar == null || bar.m_menuButton != speedGear || !CanShowSpeed(bar, speedGear))
++                return false;
++            if (!speed.Toggle(Clock.Get())) return false;
++            speedFrame = U.Time.frameCount;
++            speedButton.SetText(speed.Label);
++            appliedSpeed = speed.Label;
++            Logger.LogInfo("单机对局速度 " + speed.Label);
++            return true;
++        }
++        catch (Exception error) { SpeedError(error); return false; }
++    }
++
++    void CreateSpeed(Bar bar, Gear gear)
++    {
++        // Use the same native prefab, layer, camera, RELEASE event and gear
++        // anchor as SoloStone's desktop buttons, with a separate match lifetime.
++        if (makeSpeed == null || placeSpeed == null)
++        {
++            var ui = typeof(NativeMatch).Assembly.GetType("NativeHelpUI", true);
++            makeSpeed = (MakeSpeedButton)Delegate.CreateDelegate(typeof(MakeSpeedButton), ui.GetMethod("Create", Stat));
++            placeSpeed = (PlaceSpeedButton)Delegate.CreateDelegate(typeof(PlaceSpeedButton), ui.GetMethod("Place", Stat));
++        }
++        Button own = null;
++        own = makeSpeed(bar, gear, "WorkshopMatchSpeed", speed.Label, delegate { return ChangeSpeed(own); });
++        speedButton = own;
++        speedGear = gear;
++        appliedSpeed = speed.Label;
++        nextPlacement = 0;
++    }
++
++    void LateUpdate()
++    {
++        if (!started || U.Time.realtimeSinceStartup < speedRetry) return;
++        try
++        {
++            var game = SpeedMatch();
++            if (!ReferenceEquals(game, speedGame)) { EndSpeed(); speedGame = game; }
++            if (game == null) return;
++            var bar = Bar.Get();
++            var gear = bar == null ? null : bar.m_menuButton;
++            var clock = Clock.Get();
++            if (speedButton != null && speedGear != gear) DropSpeedButton();
++            if (!CanShowSpeed(bar, gear) || !speed.Available(clock))
++            {
++                speed.Suspend(clock);
++                if (speedButton != null && speedButton.gameObject.activeSelf) speedButton.gameObject.SetActive(false);
++                return;
++            }
++            if (speedButton == null) CreateSpeed(bar, gear);
++            if (!speedButton.gameObject.activeSelf) { speedButton.gameObject.SetActive(true); nextPlacement = 0; }
++            if (appliedSpeed != speed.Label) { speedButton.SetText(speed.Label); appliedSpeed = speed.Label; }
++            if (U.Time.realtimeSinceStartup >= nextPlacement ||
++                speedWidth != U.Screen.width || speedHeight != U.Screen.height)
++            {
++                placeSpeed(bar, gear, speedButton, speed.Label, 0);
++                speedWidth = U.Screen.width;
++                speedHeight = U.Screen.height;
++                nextPlacement = U.Time.realtimeSinceStartup + .2f;
++            }
++            if (speedButton.gameObject.activeInHierarchy) speed.Resume(clock);
++            else speed.Suspend(clock);
++        }
++        catch (Exception error) { SpeedError(error); }
++    }
++
++    void OnDisable() { if (started) EndSpeed(); }
++    void OnApplicationQuit() { if (started) EndSpeed(); }
++}
 

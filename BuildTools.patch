@@ -3341,7 +3341,7 @@ new file mode 100644
 +    if($LASTEXITCODE){throw "C# compiler returned $LASTEXITCODE."}
 +}
 +$game=@(Get-ChildItem -LiteralPath "$mod/plugin" -Recurse -Filter '*.cs' -File | Sort-Object FullName | ForEach-Object FullName)
-+Compile /t:library /define:WORKSHOP_PLUGIN "/r:$mg\Blizzard.T5.MiniJSON.dll" "/out:$core\DuelPanel.dll" "/r:$bp\unstripped_corlib\netstandard.dll" "/r:$core\SabberStoneCore.dll" "/r:$core\SoloStone.Plugin.dll" "/r:$bp\core\0Harmony.dll" "/r:$bp\core\BepInEx.dll" "/r:client=$mg\Blizzard.T5.GraphicsManagerInterface.dll" "/r:$mg\Blizzard.T5.ServiceLocator.dll" "/r:client=$mg\Assembly-CSharp.dll" "/r:$mg\UnityEngine.dll" "/r:$mg\UnityEngine.CoreModule.dll" $common @game
++Compile /t:library /define:WORKSHOP_PLUGIN "/r:$mg\Blizzard.T5.Core.dll" "/r:$mg\Blizzard.T5.MiniJSON.dll" "/out:$core\DuelPanel.dll" "/r:$bp\unstripped_corlib\netstandard.dll" "/r:$core\SabberStoneCore.dll" "/r:$core\SoloStone.Plugin.dll" "/r:$bp\core\0Harmony.dll" "/r:$bp\core\BepInEx.dll" "/r:client=$mg\Blizzard.T5.GraphicsManagerInterface.dll" "/r:$mg\Blizzard.T5.ServiceLocator.dll" "/r:client=$mg\Assembly-CSharp.dll" "/r:$mg\UnityEngine.dll" "/r:$mg\UnityEngine.CoreModule.dll" $common @game
 +$desktop=@(Get-ChildItem -LiteralPath "$mod/panel" -Filter '*.cs' -File|Sort-Object FullName|ForEach-Object FullName)
 +$homeDir=Join-Path $Build '工坊启动器 1.1'
 +$studioDir=Join-Path $Build '对局修改器'
